@@ -1,10 +1,10 @@
 # Hướng dẫn: từ thư mục `pi4` trên Windows tới trạm tuning PID chạy trên Raspberry Pi 4
 
-Thư mục này hiện nằm trên máy Windows. Tài liệu đi theo đúng thứ tự công việc:
+Mã đã nằm trên GitHub tại https://github.com/RuizSuycasso/pi4-tune. Việc của bạn bắt đầu từ **phần B**: clone về Pi. Tài liệu đi theo đúng thứ tự công việc:
 
 | Phần | Làm ở đâu | Nội dung |
 |---|---|---|
-| A | Windows | Kiểm tra, chạy thử giao diện, commit và đẩy lên git |
+| A | Windows | Đã xong: mã nằm trên GitHub. Tuỳ chọn xem thử giao diện |
 | B | Pi 4 | Chuẩn bị Pi, `git clone` ra thư mục mới, kiểm tra rồi cài thư viện |
 | C | Pi 4 + mạch bay | Bật UART, nối dây, cấu hình PX4, kiểm tra kết nối |
 | D | Pi 4 | Cho trạm tự chạy khi cấp nguồn, phát WiFi |
@@ -46,130 +46,32 @@ Phi công (tay điều khiển RC) ──► PX4 ──ghi uORB topic──► U
 
 ---
 
-# Phần A — Trên Windows
+# Phần A — Trên Windows (đã làm xong)
 
-Mở PowerShell và chuyển vào thư mục dự án:
+Toàn bộ thư mục này đã được commit và đẩy lên kho công khai:
+
+**https://github.com/RuizSuycasso/pi4-tune**
+
+Bạn không phải làm gì thêm trên Windows; chuyển thẳng sang phần B để clone về Pi. Mở địa chỉ trên bằng trình duyệt một lần để chắc chắn thấy các thư mục `pymavlink_raspi` và `dist`.
+
+Kho là công khai nên Pi clone về không cần đăng nhập. Dữ liệu bay (`pymavlink_raspi/data/`) không được đưa lên kho.
+
+## (Tuỳ chọn) Xem thử giao diện ngay trên Windows
+
+Mở PowerShell:
 
 ```powershell
 cd C:\Users\Admin\Downloads\pi4
-```
-
-## A1. (Tuỳ chọn) Xem thử giao diện ngay trên Windows
-
-Bước này chỉ để bạn nhìn giao diện trước; bỏ qua cũng được.
-
-Kiểm tra Python:
-
-```powershell
-python --version
-```
-
-Nếu báo lỗi không tìm thấy lệnh, cài Python từ https://www.python.org/downloads/ (tick *Add python.exe to PATH*), rồi mở lại PowerShell.
-
-Kiểm tra pymavlink:
-
-```powershell
 python -c "import pymavlink; print('pymavlink da co')"
 ```
 
-Chỉ khi báo `ModuleNotFoundError` mới cài:
-
-```powershell
-python -m pip install pymavlink
-```
-
-Chạy trạm (không có PX4 nên sẽ báo chưa kết nối, điều đó là bình thường):
+Chỉ khi báo `ModuleNotFoundError` mới cài: `python -m pip install pymavlink`. Sau đó:
 
 ```powershell
 python pymavlink_raspi\main.py --device udpin:0.0.0.0:14540
 ```
 
-Mở trình duyệt vào http://localhost:8080. Dừng bằng `Ctrl+C`. Lần chạy này tạo thư mục `pymavlink_raspi\data\`; nó đã nằm trong `.gitignore` nên không bị đưa lên git.
-
-## A2. Kiểm tra git
-
-```powershell
-git --version
-```
-
-Nếu báo lỗi không tìm thấy lệnh, cài rồi mở lại PowerShell:
-
-```powershell
-winget install --id Git.Git -e
-```
-
-Kiểm tra tên và email dùng cho commit:
-
-```powershell
-git config --global user.name
-git config --global user.email
-```
-
-Dòng nào in ra rỗng thì mới đặt:
-
-```powershell
-git config --global user.name "Tên của bạn"
-git config --global user.email "email-của-bạn"
-```
-
-## A3. Tạo kho git cho thư mục (chỉ làm một lần)
-
-Kiểm tra thư mục đã là kho git chưa:
-
-```powershell
-git status
-```
-
-- Nếu in ra `fatal: not a git repository`: tạo kho.
-
-  ```powershell
-  git init -b main
-  ```
-
-- Nếu in ra trạng thái file bình thường: kho đã có, bỏ qua lệnh trên.
-
-## A4. Commit
-
-Xem những gì sẽ được đưa vào:
-
-```powershell
-git add .
-git status
-```
-
-Trong danh sách phải có `pymavlink_raspi/...`, `dist/pi4_bundle/...`, `pi_tune.py`, `HUONG_DAN.md`. **Không** được có `pymavlink_raspi/data/` hay `__pycache__`. Thư mục `dist/pi4_bundle/` bắt buộc phải có vì Pi lấy `pi_tune.py` và `px4_hybrid_bo_tune.py` từ đó.
-
-```powershell
-git commit -m "Tram tuning PID tren Pi: UART, tai ULog, giao dien web"
-```
-
-## A5. Tạo kho trên GitHub và đẩy lên
-
-1. Vào https://github.com/new, đặt tên kho (ví dụ `pi4-tune`). **Không** tick *Add a README*, *.gitignore* hay *license* (kho phải rỗng).
-2. Chọn **Public** hoặc **Private**:
-   - Public: Pi clone về không cần đăng nhập, nhưng ai cũng xem được mã.
-   - Private: Pi cần token để clone (xem bước B4).
-3. Sao chép địa chỉ HTTPS của kho, dạng `https://github.com/<tài-khoản>/pi4-tune.git`.
-
-Kiểm tra đã gắn kho từ xa chưa:
-
-```powershell
-git remote -v
-```
-
-Nếu không in ra gì thì gắn:
-
-```powershell
-git remote add origin https://github.com/<tài-khoản>/pi4-tune.git
-```
-
-Đẩy lên (lần đầu Windows sẽ mở cửa sổ đăng nhập GitHub):
-
-```powershell
-git push -u origin main
-```
-
-Mở trang kho trên trình duyệt để chắc chắn file đã lên đủ.
+Mở http://localhost:8080. Không có PX4 nên giao diện báo *Chờ kết nối PX4*, điều đó là bình thường. Dừng bằng `Ctrl+C`.
 
 ---
 
@@ -223,13 +125,7 @@ ls -d ~/uav_pi4
 ## B4. Clone
 
 ```bash
-git clone https://github.com/<tài-khoản>/pi4-tune.git ~/uav_pi4
-```
-
-Nếu kho là **Private**, git sẽ hỏi tên và mật khẩu. Mật khẩu ở đây là một *personal access token*: tạo tại GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens, chỉ cấp quyền *Contents: Read-only* cho đúng kho này. Để Pi nhớ token cho các lần `git pull` sau:
-
-```bash
-git config --global credential.helper store
+git clone https://github.com/RuizSuycasso/pi4-tune.git ~/uav_pi4
 ```
 
 Kiểm tra đã đủ file:
@@ -564,7 +460,7 @@ Thư mục `data/` không nằm trong git nên log, kết quả và sao lưu gai
 | Mở được cổng nhưng không có heartbeat | TX/RX nối ngược; `SER_TEL2_BAUD` khác `--baud`; `MAV_1_CONFIG` chưa là TELEM 2 hoặc chưa khởi động lại mạch; `/dev/serial0` chưa trỏ tới `ttyAMA0` |
 | `could not open port` khi chạy tay | Dịch vụ `uav-tune` đang giữ cổng: `sudo systemctl stop uav-tune` |
 | `PX4 khong tra loi yeu cau danh sach log` | Thẻ SD chưa cắm hoặc lỗi; `MAV_1_MODE` chưa là Onboard |
-| `CANH BAO: khong tim thay pi_tune.py` | Thiếu `dist/pi4_bundle/` trong kho (A4), hoặc chỉ đường dẫn bằng `--tune-script` |
+| `CANH BAO: khong tim thay pi_tune.py` | Clone chưa đủ (chạy lại lệnh kiểm tra ở B4), hoặc chỉ đường dẫn bằng `--tune-script` |
 | `Log khong co vehicle_torque_setpoint` | `SDLOG_PROFILE` chưa bật *System identification* / *High rate* (C3) |
 | Cổng `dt<=10ms` không đạt | Như trên: log đang ghi ở tần số thấp |
 | Cổng `kich_thich` hoặc `du_dai>=30s` không đạt | Bay lại, lắc cần rõ hơn và đủ lâu (E, bước 4) |
