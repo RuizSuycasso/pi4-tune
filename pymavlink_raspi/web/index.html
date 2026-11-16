@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trạm tuning PID – Pi 4</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --ink: #1c2330; --mute: #667085; --line: #e2e5ea;
+    --ok: #17804a; --warn: #b25e09; --bad: #c0362c; --accent: #1f5fd1; --chip: #eef1f5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #11151b; --card: #1a2029; --ink: #e6e9ee; --mute: #94a0b2; --line: #2b3440;
+            --ok: #4cc38a; --warn: #f0a44b; --bad: #f2776b; --accent: #6ea2ff; --chip: #242c38; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, "Segoe UI", Roboto, sans-serif; }
+  header { position: sticky; top: 0; z-index: 2; background: var(--card); border-bottom: 1px solid var(--line);
+           padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+  header h1 { font-size: 16px; margin: 0 8px 0 0; }
+  .chip { background: var(--chip); border-radius: 999px; padding: 3px 11px; font-size: 13px; white-space: nowrap; }
+  .chip.ok { color: var(--ok); } .chip.warn { color: var(--warn); } .chip.bad { color: var(--bad); }
+  .chip b { font-weight: 600; }
+  main { max-width: 1100px; margin: 0 auto; padding: 14px; display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  section.wide { grid-column: 1 / -1; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--mute); margin: 0 0 10px; }
+  .phase { font-size: 20px; font-weight: 600; margin-bottom: 6px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 8px; }
+  .tile { background: var(--chip); border-radius: 8px; padding: 8px 10px; }
+  .tile small { display: block; color: var(--mute); font-size: 12px; }
+  .tile span { font-size: 18px; font-variant-numeric: tabular-nums; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--chip); color: var(--ink); border-radius: 7px;
+           padding: 6px 12px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { border-color: var(--bad); color: var(--bad); background: transparent; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 8px 0; }
+  label { white-space: nowrap; }
+  progress { width: 100%; height: 12px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--mute); font-weight: 500; font-size: 12px; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .scroll { overflow-x: auto; }
+  .mute { color: var(--mute); } .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+  .note { font-size: 13px; color: var(--mute); margin: 8px 0 0; }
+  #events { font: 12.5px/1.5 ui-monospace, Consolas, monospace; height: 260px; overflow: auto; background: var(--chip);
+            border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; word-break: break-word; }
+  #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--ink); color: var(--bg);
+           padding: 8px 16px; border-radius: 8px; display: none; max-width: 90vw; z-index: 5; }
+  ul.gates { margin: 4px 0 0; padding-left: 18px; font-size: 13px; color: var(--mute); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Trạm tuning PID</h1>
+  <span id="c-link" class="chip">…</span>
+  <span id="c-arm" class="chip">…</span>
+  <span id="c-mode" class="chip">…</span>
+  <span id="c-batt" class="chip">…</span>
+  <span id="c-web" class="chip bad" style="display:none">Mất kết nối tới Pi</span>
+</header>
+<main>
+  <section>
+    <h2>Trạng thái</h2>
+    <div id="phase" class="phase">…</div>
+    <div id="flight" class="mute"></div>
+    <div id="prog" style="display:none; margin-top:10px">
+      <progress id="prog-bar" max="1" value="0"></progress>
+      <div id="prog-text" class="mute"></div>
+    </div>
+    <div class="row">
+      <button id="b-fetch" class="primary">Tải log mới nhất &amp; tính</button>
+      <button id="b-cancel">Huỷ</button>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="o-auto"> Tự động chạy sau khi disarm</label>
+    </div>
+    <div class="row">
+      <span class="mute">Trục:</span>
+      <label><input type="checkbox" class="o-axis" value="0"> Roll</label>
+      <label><input type="checkbox" class="o-axis" value="1"> Pitch</label>
+      <label><input type="checkbox" class="o-axis" value="2"> Yaw</label>
+      <label title="Chỉ dùng khi log bay ACRO không có vehicle_torque_setpoint"><input type="checkbox" id="o-acro"> --acro</label>
+    </div>
+    <p class="note">Pi không điều khiển bay. Mọi thao tác với PX4 chỉ chạy khi UAV đã disarm.</p>
+  </section>
+
+  <section>
+    <h2>Telemetry</h2>
+    <div class="tiles">
+      <div class="tile"><small>Roll</small><span id="t-roll">–</span></div>
+      <div class="tile"><small>Pitch</small><span id="t-pitch">–</span></div>
+      <div class="tile"><small>Yaw</small><span id="t-yaw">–</span></div>
+      <div class="tile"><small>Tốc độ roll</small><span id="t-p">–</span></div>
+      <div class="tile"><small>Tốc độ pitch</small><span id="t-q">–</span></div>
+      <div class="tile"><small>Tốc độ yaw</small><span id="t-r">–</span></div>
+      <div class="tile"><small>Độ cao (local)</small><span id="t-alt">–</span></div>
+      <div class="tile"><small>GPS</small><span id="t-gps">–</span></div>
+      <div class="tile"><small>Trạng thái</small><span id="t-land" style="font-size:15px">–</span></div>
+    </div>
+    <p class="note" id="t-dev"></p>
+  </section>
+
+  <section class="wide">
+    <h2>Kết quả tuning <span id="r-meta" style="text-transform:none; letter-spacing:0"></span></h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Trục</th><th>Kết luận</th><th>Gains trong log (P, I, D)</th><th>Gains đề xuất (P, I, D)</th><th>Đang có trên PX4</th><th></th></tr></thead>
+      <tbody id="r-body"><tr><td colspan="6" class="mute">Chưa có kết quả.</td></tr></tbody>
+    </table></div>
+    <p class="note">Đề xuất dựa trên mô hình nhận dạng từ log, chưa được bay kiểm chứng. Ghi từng trục một, bay thử ở độ cao an toàn,
+      phi công sẵn sàng lấy lại quyền; nếu rung hoặc mất ổn định thì hạ cánh và bấm Hoàn nguyên.</p>
+  </section>
+
+  <section>
+    <h2>Sao lưu gains (để hoàn nguyên)</h2>
+    <div class="scroll"><table><tbody id="bk-body"><tr><td class="mute">Chưa ghi lần nào.</td></tr></tbody></table></div>
+  </section>
+
+  <section>
+    <h2>Log trên thẻ SD của PX4 <button id="b-reflogs" style="float:right; padding:2px 9px">Làm mới</button></h2>
+    <div class="scroll" style="max-height:240px; overflow-y:auto"><table><tbody id="fl-body"><tr><td class="mute">Chưa đọc.</td></tr></tbody></table></div>
+  </section>
+
+  <section>
+    <h2>Log đã tải về Pi</h2>
+    <div class="scroll" style="max-height:240px; overflow-y:auto"><table><tbody id="ll-body"><tr><td class="mute">Chưa có.</td></tr></tbody></table></div>
+  </section>
+
+  <section class="wide">
+    <h2>Nhật ký</h2>
+    <div id="events"></div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const AX = ["ROLL", "PITCH", "YAW"];
+let S = null, lastEvent = 0, editing = 0;
+
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "onclick") e.onclick = v; else if (k === "disabled") e.disabled = !!v; else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k !== null && k !== undefined) e.append(k);
+  return e;
+}
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 4500);
+}
+async function act(body) {
+  try {
+    const r = await fetch("/api/action", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const j = await r.json(); toast(j.msg); poll();
+  } catch (e) { toast("Không gửi được lệnh tới Pi"); }
+}
+const f1 = (v, u = "") => v === null || v === undefined ? "–" : v.toFixed(1) + u;
+const g3 = a => a ? a.map(v => v === null ? "?" : (+v).toFixed(4)).join("  ·  ") : "–";
+const mb = n => (n / 1e6).toFixed(2) + " MB";
+function chip(el, text, cls) { el.textContent = text; el.className = "chip " + (cls || ""); }
+function fill(body, rows, empty) {
+  body.replaceChildren(...(rows.length ? rows : [h("tr", {}, h("td", {class: "mute"}, empty))]));
+}
+
+function render() {
+  const L = S.link, busy = !!S.job, canFC = L.connected && !L.armed && !busy;
+  chip($("c-link"), L.connected ? "PX4: đã kết nối" : "PX4: chưa kết nối", L.connected ? "ok" : "bad");
+  chip($("c-arm"), L.armed ? "ĐANG ARM" : "Disarm", L.armed ? "warn" : "");
+  chip($("c-mode"), "Chế độ: " + (L.connected ? L.mode : "–"));
+  chip($("c-batt"), "Pin: " + (L.voltage ? L.voltage.toFixed(1) + " V" : "–") + (L.battery_pct !== null && L.battery_pct !== undefined ? " (" + L.battery_pct + "%)" : ""));
+  $("phase").textContent = S.phase_text;
+  $("flight").textContent = S.flight_s !== null ? "Đã bay " + S.flight_s + " s"
+    : S.last_flight_s !== null ? "Chuyến bay gần nhất: " + S.last_flight_s + " s" : "";
+  const P = S.progress;
+  $("prog").style.display = P ? "" : "none";
+  if (P) {
+    $("prog-bar").value = P.done / P.total;
+    $("prog-text").textContent = mb(P.done) + " / " + mb(P.total) + " · " + P.kbps + " kB/s" + (P.eta_s !== null ? " · còn ~" + P.eta_s + " s" : "");
+  }
+  $("b-fetch").disabled = !canFC; $("b-reflogs").disabled = !canFC;
+  $("b-cancel").disabled = !(S.job === "tai_log" || S.job === "dang_tinh");
+  if (Date.now() > editing) {
+    $("o-auto").checked = S.auto; $("o-acro").checked = S.acro;
+    document.querySelectorAll(".o-axis").forEach(c => c.checked = S.axes.includes(+c.value));
+  }
+  $("t-roll").textContent = f1(L.roll, "°"); $("t-pitch").textContent = f1(L.pitch, "°"); $("t-yaw").textContent = f1(L.yaw, "°");
+  $("t-p").textContent = f1(L.rollspeed, "°/s"); $("t-q").textContent = f1(L.pitchspeed, "°/s"); $("t-r").textContent = f1(L.yawspeed, "°/s");
+  $("t-alt").textContent = f1(L.alt, " m");
+  $("t-gps").textContent = L.gps_fix === null ? "–" : "fix " + L.gps_fix + (L.gps_sats !== null ? " / " + L.gps_sats + " vt" : "");
+  $("t-land").textContent = L.landed || "–";
+  $("t-dev").textContent = L.device + " @ " + L.baud + (L.open_error ? " — lỗi: " + L.open_error : "") +
+    (L.is_px4 === false ? " — CẢNH BÁO: autopilot không phải PX4" : "") + (S.tune_script ? "" : " — KHÔNG tìm thấy pi_tune.py");
+
+  // ket qua
+  const R = S.results, rows = [];
+  $("r-meta").textContent = R ? "— " + R.log + " · " + R.time + " · " + R.seconds + " s" : "";
+  if (R) for (const name of AX) {
+    const r = R.axes[name]; if (!r) continue;
+    const ok = r.verdict === "de_xuat";
+    const verdict = h("td", {}, h("b", {class: ok ? "ok" : r.verdict === "loi" ? "bad" : "warn"},
+      ok ? "ĐỀ XUẤT" : r.verdict === "loi" ? "LỖI" : "KHÔNG ĐỀ XUẤT"));
+    if (r.gates_fail.length) verdict.append(h("ul", {class: "gates"}, ...r.gates_fail.map(g => h("li", {}, g))));
+    if (ok && r.ms) verdict.append(h("div", {class: "mute"}, "Ms = " + r.ms.toFixed(2)));
+    let btn = null;
+    if (ok && r.da_ghi) btn = h("span", {class: "ok"}, "Đã ghi");
+    else if (ok) btn = h("button", {class: "primary", disabled: !canFC, onclick: () => {
+      if (confirm("Ghi gains " + name + " vào PX4?\n\nMới:  " + g3(r.gains) + "\nCũ:   " + g3(r.baseline) +
+                  "\n\nGains cũ được lưu để hoàn nguyên. Hãy bay thử thận trọng sau khi ghi.")) act({action: "apply", axis: name});
+    }}, "Ghi vào PX4");
+    rows.push(h("tr", {}, h("td", {}, h("b", {}, name)), verdict, h("td", {class: "num"}, g3(r.baseline)),
+      h("td", {class: "num"}, g3(r.gains)), h("td", {class: "num"}, g3(S.fc_gains && S.fc_gains[name])), h("td", {}, btn)));
+  } else if (S.fc_gains) for (const name of AX) {
+    rows.push(h("tr", {}, h("td", {}, h("b", {}, name)), h("td", {class: "mute"}, "chưa tính"), h("td", {}, "–"), h("td", {}, "–"),
+      h("td", {class: "num"}, g3(S.fc_gains[name])), h("td", {})));
+  }
+  fill($("r-body"), rows, "Chưa có kết quả.");
+
+  fill($("bk-body"), S.backups.map(b => h("tr", {},
+    h("td", {}, h("b", {}, b.axis), h("div", {class: "mute"}, b.time)),
+    h("td", {class: "num"}, g3(Object.values(b.truoc)), h("div", {class: "mute"}, "→ " + g3(Object.values(b.sau)))),
+    h("td", {}, b.hoan_nguyen ? h("span", {class: "mute"}, "đã hoàn nguyên") : h("button", {class: "danger", disabled: !canFC, onclick: () => {
+      if (confirm("Trả gains " + b.axis + " về:\n" + g3(Object.values(b.truoc)) + " ?")) act({action: "rollback", file: b.file});
+    }}, "Hoàn nguyên")))), "Chưa ghi lần nào.");
+
+  fill($("fl-body"), (S.fc_logs || []).slice().reverse().map(e => h("tr", {},
+    h("td", {}, "#" + e.id), h("td", {class: "num"}, e.time_utc ? new Date(e.time_utc * 1000).toISOString().slice(0, 19).replace("T", " ") : "?"),
+    h("td", {class: "num"}, mb(e.size)),
+    h("td", {}, h("button", {disabled: !canFC, onclick: () => act({action: "fetch_and_tune", id: e.id})}, "Tải & tính")))),
+    S.fc_logs ? "Thẻ SD không có log." : "Chưa đọc.");
+
+  fill($("ll-body"), S.local_logs.map(e => h("tr", {},
+    h("td", {}, h("a", {href: "/dl/" + encodeURIComponent(e.name)}, e.name), h("div", {class: "mute"}, mb(e.size))),
+    h("td", {}, h("button", {disabled: busy, onclick: () => act({action: "tune_local", name: e.name})}, "Tính lại")))), "Chưa có.");
+
+  const ev = S.events.filter(e => e.n > lastEvent);
+  if (ev.length) {
+    const box = $("events"), stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+    box.append(ev.map(e => e.t + "  " + e.text).join("\n") + "\n");
+    lastEvent = ev[ev.length - 1].n;
+    if (stick) box.scrollTop = box.scrollHeight;
+  }
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/api/state", {cache: "no-store"});
+    const s = await r.json();
+    if (S && s.events.length && s.events[s.events.length - 1].n < lastEvent) { lastEvent = 0; $("events").textContent = ""; }   // Pi vua khoi dong lai
+    S = s; $("c-web").style.display = "none"; render();
+  } catch (e) { $("c-web").style.display = ""; }
+}
+function sendOptions() {
+  editing = Date.now() + 2500;
+  const axes = [...document.querySelectorAll(".o-axis")].filter(c => c.checked).map(c => +c.value);
+  act({action: "set_options", auto: $("o-auto").checked, acro: $("o-acro").checked, axes});
+}
+$("o-auto").onchange = $("o-acro").onchange = sendOptions;
+document.querySelectorAll(".o-axis").forEach(c => c.onchange = sendOptions);
+$("b-fetch").onclick = () => act({action: "fetch_and_tune"});
+$("b-cancel").onclick = () => act({action: "cancel"});
+$("b-reflogs").onclick = () => act({action: "refresh_logs"});
+poll(); setInterval(poll, 1000);
+</script>
+</body>
+</html>
