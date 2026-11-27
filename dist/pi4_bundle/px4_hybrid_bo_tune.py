@@ -85,11 +85,16 @@ def load_ulog(path, axis=0):
     tg = g["timestamp"] * 1e-6
     m = (tg >= armed[0] * 1e-6) & (tg <= armed[-1] * 1e-6)
     tg, w = tg[m], g[f"xyz[{axis}]"][m]
-    dt = float(np.median(np.diff(tg)))
-    cuts = np.where(np.diff(tg) > 1.5 * dt)[0] + 1
-    segs = np.split(np.arange(len(tg)), cuts)
-    seg = max(segs, key=len)
+    d0 = np.diff(tg)
+    dt0 = float(np.median(d0))
+    cuts = np.where(d0 > 0.1)[0] + 1                    # chi tach o khe ho that (>0,1 s); logger hay rot le 1 mau
+    seg = max(np.split(np.arange(len(tg)), cuts), key=len)
     tg, w = tg[seg], w[seg]
+    irregular = float(np.mean(np.diff(tg) > 1.5 * dt0))
+    dt = 2.0 * dt0 if irregular > 0.2 else dt0          # nhu load_ulog_acro: ha mau, khong noi suy len tan so cao hon
+    tgrid = np.arange(tg[0], tg[-1], dt)
+    w = np.interp(tgrid, tg, w)
+    tg = tgrid
     tq = q["timestamp"] * 1e-6
     dtq = float(np.median(np.diff(tq)))
     u = np.interp(tg, tq, q[f"xyz[{axis}]"])
