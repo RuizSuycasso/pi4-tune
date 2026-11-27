@@ -408,23 +408,30 @@ Tắt nguồn hết, cấp nguồn lại UAV (Pi và mạch bay), chờ khoảng
 1. Cấp nguồn UAV. Nối máy mặt đất vào WiFi của Pi, mở giao diện, chờ **PX4: đã kết nối**.
 2. Chọn trục cần tính (mặc định Roll + Pitch) và để bật **Tự động chạy sau khi disarm**.
 3. Phi công arm và bay. Giao diện chuyển sang **Đang bay – chỉ theo dõi**, hiện góc, tốc độ góc, pin.
-4. Để log qua được cổng dữ liệu của `pi_tune.py`: bay liên tục ≥ 30 s, và **lắc cần dứt khoát, biên độ nhỏ, lần lượt từng trục** (gạt nhanh sang một bên rồi sang bên kia, nhiều lần). Treo yên thì không đủ kích thích và sẽ không có đề xuất. Giữ chuyến bay ngắn (1–2 phút) để file log nhỏ.
-5. Hạ cánh và **disarm**. Sau 5 s Pi tự tải log mới nhất (có thanh tiến độ), rồi chạy `pi_tune.py`. Chuyến bay ngắn hơn 30 s thì không tự chạy.
-6. Bảng **Kết quả tuning** hiện từng trục: `ĐỀ XUẤT` kèm gains mới, hoặc `KHÔNG ĐỀ XUẤT` kèm các cổng chưa đạt.
-7. Với trục có đề xuất: bấm **Ghi vào PX4** → xác nhận. Pi lưu gains cũ, ghi 3 tham số, đọc lại để kiểm tra. Ghi **một trục**, bay thử ở độ cao an toàn, ổn rồi mới ghi trục tiếp theo.
+4. Cố bay liên tục ≥ 30 s, và **lắc cần dứt khoát, biên độ nhỏ, lần lượt từng trục** (gạt nhanh sang một bên rồi sang bên kia, nhiều lần) để có kích thích tốt. Giữ chuyến bay ngắn (1–2 phút, khoảng 30–60 s là vừa) để file log nhỏ và dễ xem.
+5. Hạ cánh và **disarm**. Sau 5 s Pi tự tải log mới nhất (có thanh tiến độ), rồi chạy `pi_tune.py`. Chuyến bay ngắn hơn 30 s thì không tự chạy (đây là điều kiện bắt buộc duy nhất để có kết quả).
+6. Bảng **Kết quả tuning** hiện từng trục:
+   - `ĐỀ XUẤT` (xanh): mô hình nhận dạng đạt các cổng chất lượng và tối ưu cải thiện được, kèm gains mới.
+   - `ĐỀ XUẤT (có cảnh báo)` (vàng): vẫn có gains đề xuất, nhưng một số cổng chất lượng dữ liệu (tần số log, độ kích thích, mức khớp mô hình...) chưa đạt — danh sách cổng không đạt hiện ngay dưới. **Đây chỉ là tham khảo, bạn là người quyết định có dùng hay không.**
+   - `KHÔNG ĐỀ XUẤT`: log đủ 30 s nhưng tối ưu không tìm được gains cải thiện rõ so với gains hiện tại, hoặc log ngắn hơn 30 s.
+7. Với trục có đề xuất (có cảnh báo hay không): bấm **Ghi vào PX4** → xác nhận (hộp thoại nhắc lại cảnh báo nếu có). Pi lưu gains cũ, ghi 3 tham số, đọc lại để kiểm tra. Ghi **một trục**, bay thử ở độ cao an toàn, ổn rồi mới ghi trục tiếp theo.
 8. Nếu rung hoặc mất ổn định: hạ cánh, disarm, bấm **Hoàn nguyên** ở mục sao lưu.
 
 Các nút khác: *Tải & tính* cho một log bất kỳ trên thẻ SD, *Tính lại* cho log đã có trên Pi, bấm tên file để tải `.ulg` về máy mặt đất, *Huỷ* để dừng tải/tính. Dữ liệu nằm ở `~/uav_pi4/pymavlink_raspi/data/` (`logs/`, `out/`, `backups/`).
 
+## Về các cổng chất lượng dữ liệu của `pi_tune.py`
+
+Mặc định `pi_tune.py` chạy ở chế độ **"cảnh báo"**: điều kiện bắt buộc duy nhất để tính và có thể ra đề xuất là **log dài ≥ 30 s**. Các cổng khác (tần số log, độ kích thích, chất lượng mô hình dự báo, độ ổn định Ms, tính hợp lý vật lý của mô hình...) không còn chặn việc tính toán — chúng chỉ hiện ra như **cảnh báo** đi kèm kết quả, để bạn (người lái, người xem phần mềm) tự đánh giá và quyết định có dùng bộ gains đó hay không. Muốn quay lại kiểu cũ (phải đạt hết mọi cổng mới có đề xuất), chạy `pi_tune.py --strict` bằng tay thay cho giao diện web.
+
 ## Các lớp an toàn khi ghi gains
 
 - Từ chối khi đang arm hoặc mất heartbeat.
-- Chỉ ghi trục có kết luận `de_xuat` (đã qua hết cổng của `pi_tune.py`).
+- Chỉ ghi trục có kết luận `de_xuat` (có hoặc không kèm cảnh báo chất lượng dữ liệu — xem mục trên).
 - Gains trên PX4 phải còn khớp (±2 %) với gains lúc bay log; nếu bạn đã đổi tay thì đề xuất bị coi là hết hiệu lực.
 - Gains mới phải nằm trong khoảng ¼ đến 4 lần gains hiện tại.
 - Gains cũ được lưu ra `data/backups/` trước khi ghi; ghi dở dang thì tự trả lại giá trị cũ.
 
-`pi_tune.py` ghi rõ đề xuất là **chưa bay, chưa qua SITL**. Các lớp trên giảm rủi ro chứ không thay cho việc bay thử thận trọng với phi công sẵn sàng lấy lại quyền.
+`pi_tune.py` ghi rõ đề xuất là **chưa bay, chưa qua SITL**. Các lớp trên giảm rủi ro chứ không thay cho việc bay thử thận trọng với phi công sẵn sàng lấy lại quyền — và không thay cho việc bạn tự đọc các cảnh báo trước khi ghi.
 
 ---
 

@@ -44,17 +44,22 @@ def run_tune(script, ulog, axes, out_dir, acro=False, on_line=None, holder=None)
 
 
 def read_results(out_dir, ulog, axes):
-    """{ten truc: {'verdict', 'baseline', 'gains', 'gates_fail', 'ms'}} tu cac file proposal_<log>_axis<N>.json."""
+    """{ten truc: {'verdict', 'baseline', 'gains', 'gates_fail', 'ms', 'canh_bao'}} tu cac file proposal_<log>_axis<N>.json.
+
+    'canh_bao' = True nghia la co de xuat (verdict == 'de_xuat') nhung mot so cong CHAT LUONG DU LIEU
+    (khong phai cong bat buoc du_dai>=30s) khong dat; xem pi_tune.py muc che do 'canh_bao'. Phi cong
+    nen doc gates_fail truoc khi quyet dinh ap dung."""
     tag = os.path.splitext(os.path.basename(ulog))[0]
     res = {}
     for ax in axes:
-        row = {"axis": ax, "verdict": "loi", "baseline": None, "gains": None, "gates_fail": [], "ms": None}
+        row = {"axis": ax, "verdict": "loi", "baseline": None, "gains": None, "gates_fail": [], "ms": None, "canh_bao": False}
         p = os.path.join(out_dir, f"proposal_{tag}_axis{ax}.json")
         if os.path.isfile(p):
             with open(p) as f:
                 rep = json.load(f)
             row["verdict"] = rep.get("verdict", "loi")
             row["baseline"] = rep.get("baseline")
+            row["canh_bao"] = bool(rep.get("canh_bao_chat_luong_du_lieu", False))
             row["gates_fail"] = [f"{k}: {v['info']}" for k, v in rep.get("gates", {}).items() if not v["ok"]]
             kq = rep.get("ket_qua", {})
             if row["verdict"] == "de_xuat":

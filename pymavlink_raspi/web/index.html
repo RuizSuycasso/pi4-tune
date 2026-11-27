@@ -202,14 +202,16 @@ function render() {
   if (R) for (const name of AX) {
     const r = R.axes[name]; if (!r) continue;
     const ok = r.verdict === "de_xuat";
-    const verdict = h("td", {}, h("b", {class: ok ? "ok" : r.verdict === "loi" ? "bad" : "warn"},
-      ok ? "ĐỀ XUẤT" : r.verdict === "loi" ? "LỖI" : "KHÔNG ĐỀ XUẤT"));
+    const verdict = h("td", {}, h("b", {class: ok && !r.canh_bao ? "ok" : r.verdict === "loi" ? "bad" : "warn"},
+      ok ? (r.canh_bao ? "ĐỀ XUẤT (có cảnh báo)" : "ĐỀ XUẤT") : r.verdict === "loi" ? "LỖI" : "KHÔNG ĐỀ XUẤT"));
+    if (ok && r.canh_bao) verdict.append(h("div", {class: "warn"}, "Một số cổng chất lượng dữ liệu KHÔNG đạt (danh sách dưới) — chỉ tham khảo, bạn tự xem xét trước khi ghi."));
     if (r.gates_fail.length) verdict.append(h("ul", {class: "gates"}, ...r.gates_fail.map(g => h("li", {}, g))));
     if (ok && r.ms) verdict.append(h("div", {class: "mute"}, "Ms = " + r.ms.toFixed(2)));
     let btn = null;
     if (ok && r.da_ghi) btn = h("span", {class: "ok"}, "Đã ghi");
-    else if (ok) btn = h("button", {class: "primary", disabled: !canFC, onclick: () => {
+    else if (ok) btn = h("button", {class: r.canh_bao ? "" : "primary", disabled: !canFC, onclick: () => {
       if (confirm("Ghi gains " + name + " vào PX4?\n\nMới:  " + g3(r.gains) + "\nCũ:   " + g3(r.baseline) +
+                  (r.canh_bao ? "\n\nCẢNH BÁO: một số cổng chất lượng dữ liệu không đạt (xem danh sách phía trên). Đề xuất này chỉ tham khảo." : "") +
                   "\n\nGains cũ được lưu để hoàn nguyên. Hãy bay thử thận trọng sau khi ghi.")) act({action: "apply", axis: name});
     }}, "Ghi vào PX4");
     rows.push(h("tr", {}, h("td", {}, h("b", {}, name)), verdict, h("td", {class: "num"}, g3(r.baseline)),

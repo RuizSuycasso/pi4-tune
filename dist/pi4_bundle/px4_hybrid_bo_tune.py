@@ -5,8 +5,11 @@ Chay thu voi du lieu gia lap:   python src/px4_hybrid_bo_tune.py
 Chay voi log that:              python src/px4_hybrid_bo_tune.py --ulog data/raw_logs/<file>.ulg --axis 0
                                 (--axis 0/1/2 = roll/pitch/yaw; --baseline P I D de dat gains hien tai)
 
-Nguyen tac an toan: script CHI DE XUAT gains. Moi cong "gate" (tan so log, kich thich, chat luong rollout,
-Ms manh tren +-20% tham so) phai dat thi moi in 'DE XUAT'; neu khong thi in ly do va khong de xuat.
+Nguyen tac an toan: script CHI DE XUAT gains, khong bao gio tu ap. Mac dinh (che do "canh_bao"): CHI co
+"du_dai>=30s" la dieu kien bat buoc (duoi 30s thi khong tinh); cac cong khac (tan so log, kich thich,
+chat luong rollout, Ms, tinh hop ly vat ly cua mo hinh...) CHI la canh bao kem theo ket qua -- nguoi
+xem (phi cong) tu quyet dinh co dung de xuat khong. Dung --strict (hoac run(..., strict=True)) de quay
+lai kieu cu: phai dat HET cac cong moi in 'DE XUAT'.
 
 Phu thuoc: numpy scipy scikit-learn, pyulog (chi khi doc ULog)
 """
@@ -26,6 +29,7 @@ warnings.filterwarnings("ignore")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 DT_MAX_TUNE = 0.010      # log cham hon 100 Hz thi khong du de nhan dang/mo phong vong rate (xem analysis_report.md)
+HARD_GATES = ("du_dai>=30s",)   # cong BAT BUOC duy nhat trong che do mac dinh "canh_bao"; cac cong khac trong data_gates()/run() chi la canh bao (xem module docstring)
 MS_MAX = 2.0
 MS_TARGET = 1.8          # nguong Ms NOI BO khi toi uu (de co bien an toan); cong kiem tra cuoi van la MS_MAX
 ES_BUDGET = 400          # so lan danh gia cua ES: ~cung thoi gian chay voi BO 45 lan (moi lan danh gia ~1,7 ms, GP cua BO ~0,7 s)
@@ -507,7 +511,7 @@ def data_gates(dt, u, w, info=None):
     return g
 
 
-def run(dt, u, w, baseline, label, n_iter=35, true_plant=False, extra_info=None, z=None, prefit=None, extra_gates=None, optimizer="es", es_budget=ES_BUDGET, ms_target=MS_TARGET, cfg_kw=None, lo_mult=(0.25, 0.25, 0.25), ms_check=MS_MAX, grid="robust", cost_w=None, base_ms_gate=3.0):
+def run(dt, u, w, baseline, label, n_iter=35, true_plant=False, extra_info=None, z=None, prefit=None, extra_gates=None, optimizer="es", es_budget=ES_BUDGET, ms_target=MS_TARGET, cfg_kw=None, lo_mult=(0.25, 0.25, 0.25), ms_check=MS_MAX, grid="robust", cost_w=None, base_ms_gate=3.0, strict=False):
     cfg = Cfg(dt=dt, sensor_noise=estimate_noise(w), **(cfg_kw or {}))
     gates = data_gates(dt, u, w, extra_info)
     tr, va, te = split3(len(w))
@@ -566,13 +570,24 @@ def run(dt, u, w, baseline, label, n_iter=35, true_plant=False, extra_info=None,
     ms0 = sensitivity_peak(model, base0, cfg)
     gates["khop_baseline_da_bay"] = (bool(ms0 <= base_ms_gate), f"Ms danh dinh cua baseline theo mo hinh={ms0:.1f} (baseline da bay on dinh)")
     ok_data = all(v[0] for v in gates.values())
+    ok_bat_buoc = all(gates[k][0] for k in HARD_GATES if k in gates)        # che do "canh_bao" (mac dinh): chi cong nay chan
     for k, (ok, msg) in gates.items():
-        print(f"  gate {k:20s} {'DAT ' if ok else 'KHONG'}  {msg}")
-    report["gates"] = {k: {"ok": bool(v[0]), "info": v[1]} for k, v in gates.items()}
-    if not ok_data:
-        print("  => KHONG DE XUAT GAINS: du lieu chua dat gate (xem docs/analysis_report.md muc 3).")
+        loai = "BAT BUOC" if (strict or k in HARD_GATES) else "canh bao"
+        print(f"  gate {k:20s} {'DAT ' if ok else 'KHONG'}  [{loai}]  {msg}")
+    report["gates"] = {k: {"ok": bool(v[0]), "info": v[1], "bat_buoc": bool(strict or k in HARD_GATES)} for k, v in gates.items()}
+    report["che_do_cong"] = "strict" if strict else "canh_bao"
+    report["canh_bao_chat_luong_du_lieu"] = (not ok_data)
+    ok_can_de_tiep_tuc = ok_data if strict else ok_bat_buoc
+    if not ok_can_de_tiep_tuc:
+        if strict:
+            print("  => KHONG DE XUAT GAINS: du lieu chua dat het cong (che do --strict).")
+        else:
+            print(f"  => KHONG DE XUAT GAINS: chua dat dieu kien bat buoc {HARD_GATES}.")
         report["verdict"] = "khong_de_xuat"
         return report
+    if not ok_data:
+        print("  CANH BAO: mot so cong chat luong du lieu KHONG dat (xem report['gates'], cot 'bat_buoc': false)."
+              " Ket qua ben duoi CHI THAM KHAO -- phi cong xem va tu quyet dinh co dung de xuat nay khong.")
 
     step = model_step_fn(model)
     base = np.asarray(baseline, float)
@@ -608,7 +623,8 @@ def run(dt, u, w, baseline, label, n_iter=35, true_plant=False, extra_info=None,
     report["ket_qua"] = rows
     if better and feasible:
         report["verdict"] = "de_xuat"
-        print(f"  => DE XUAT (chua bay): gains {np.round(g_opt, 4)}. Bat buoc: SITL + bay thu co the hoan nguyen gains ve baseline.")
+        print(f"  => DE XUAT (chua bay): gains {np.round(g_opt, 4)}. Bat buoc: SITL + bay thu co the hoan nguyen gains ve baseline." +
+              (" CANH BAO: mot so cong chat luong du lieu KHONG dat, xem report['gates'] truoc khi tin dung de xuat nay." if not ok_data else ""))
     else:
         report["verdict"] = "khong_de_xuat"
         print(f"  => KHONG DE XUAT: Ms<={ms_check:.2f} {'dat' if feasible else 'khong dat'}; cai thien chi phi xau nhat >5% {'dat' if better else 'khong dat'}.")
@@ -626,6 +642,7 @@ if __name__ == "__main__":
     ap.add_argument("--es-budget", type=int, default=ES_BUDGET, help="chi cho ES: so lan danh gia ham chi phi")
     ap.add_argument("--optimizer", choices=["es", "bo"], default="es", help="es = (1+4)-ES (mac dinh); bo = Bayesian Optimization")
     ap.add_argument("--no-iv", action="store_true", help="tat bien cong cu, dung OLS")
+    ap.add_argument("--strict", action="store_true", help="che do cu: phai dat HET cong moi de xuat (mac dinh chi 'du_dai>=30s' la bat buoc, cong khac chi canh bao)")
     a = ap.parse_args()
     if a.ulog:
         cfg_kw = None
@@ -638,12 +655,12 @@ if __name__ == "__main__":
             baseline = a.baseline or [0.15, 0.20, 0.003]
         if a.no_iv:
             z = None
-        rep = run(dt, u, w, baseline, f"{info['path']} axis{a.axis}", a.iters, False, info, z, optimizer=a.optimizer, es_budget=a.es_budget, cfg_kw=cfg_kw)
+        rep = run(dt, u, w, baseline, f"{info['path']} axis{a.axis}", a.iters, False, info, z, optimizer=a.optimizer, es_budget=a.es_budget, cfg_kw=cfg_kw, strict=a.strict)
         rep["u_dung_lai"] = bool(info.get("u_dung_lai", False))
         tag = os.path.splitext(info["path"])[0] + f"_axis{a.axis}"
     else:
         dt, u, w = synthetic_log(a.dt)
-        rep = run(dt, u, w, a.baseline or [0.15, 0.20, 0.003], "synthetic", a.iters, True, optimizer=a.optimizer, es_budget=a.es_budget)
+        rep = run(dt, u, w, a.baseline or [0.15, 0.20, 0.003], "synthetic", a.iters, True, optimizer=a.optimizer, es_budget=a.es_budget, strict=a.strict)
         tag = "synthetic"
     os.makedirs(os.path.join(ROOT, "results"), exist_ok=True)
     out = os.path.join(ROOT, "results", f"tune_{tag}.json")
