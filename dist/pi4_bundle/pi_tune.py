@@ -29,14 +29,18 @@ import px4_hybrid_bo_tune as P  # noqa: E402
 AXES = ("ROLL", "PITCH", "YAW")
 
 
+FILTER_PARAMS = ("IMU_GYRO_CUTOFF", "IMU_DGYRO_CUTOFF")
+
+
 def log_info(path):
-    """(co torque setpoint?, gains hien tai [axis] -> (P, I, D)) tu ULog."""
+    """(co torque setpoint?, gains hien tai [axis] -> (P, I, D), tham so loc + MC_*RATE_K) tu ULog."""
     from pyulog import ULog
     ul = ULog(path, message_name_filter_list=["vehicle_torque_setpoint"])
     has_tq = any(d.name == "vehicle_torque_setpoint" for d in ul.data_list)
     par = ul.initial_parameters
     gains = {a: [par.get(f"MC_{a}RATE_{k}") for k in "PID"] for a in AXES}
-    return has_tq, gains
+    extra = {n: par.get(n) for n in FILTER_PARAMS + tuple(f"MC_{a}RATE_K" for a in AXES)}
+    return has_tq, gains, extra
 
 
 def write_proposal(path, ax, rep, base, g_new):
@@ -64,7 +68,8 @@ def main():
     ap.add_argument("--out", default="out")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
-    has_tq, log_gains = log_info(a.ulog)
+    has_tq, log_gains, log_par = log_info(a.ulog)
+    print("Tham so PX4 trong log: " + ", ".join(f"{k}={v}" for k, v in log_par.items()))
     if not has_tq and not a.acro:
         sys.exit("Log khong co vehicle_torque_setpoint. Neu log o che do ACRO, chay lai voi --acro "
                  "(u se duoc dung lai tu PID, chi gan dung). Neu khong, can log moi (SDLOG_PROFILE).")
@@ -88,9 +93,15 @@ def main():
                 base = a.baseline or log_gains[AXES[ax]]
                 if any(v is None for v in base):
                     sys.exit(f"Log khong co tham so gains {AXES[ax]}; dung --baseline P I D.")
+                cfg_kw = {k: float(log_par[p]) for k, p in (("gyro_cutoff", "IMU_GYRO_CUTOFF"), ("dgyro_cutoff", "IMU_DGYRO_CUTOFF"))
+                          if log_par.get(p) is not None} or None          # mo phong dung bo loc that cua may bay
+            k_rate = log_par.get(f"MC_{AXES[ax]}RATE_K")
+            if k_rate is not None and abs(k_rate - 1.0) > 1e-6:
+                print(f"CANH BAO: MC_{AXES[ax]}RATE_K={k_rate} != 1 -- PX4 nhan them he so nay vao P/I/D, mo phong KHONG tinh he so K")
             rep = P.run(dt, u, w, base, f"{info['path']} axis{ax}", 35, False, info, z,
                         optimizer="es", es_budget=a.es_budget, cfg_kw=cfg_kw, strict=a.strict)
             rep["u_dung_lai"] = bool(a.acro)
+            rep["tham_so_px4"] = {k: log_par.get(k) for k in FILTER_PARAMS + (f"MC_{AXES[ax]}RATE_K",)}
             tag = f"{tagbase}_axis{ax}"
             json.dump(rep, open(os.path.join(a.out, f"proposal_{tag}.json"), "w"), indent=1, default=float)
             row.update(verdict=rep["verdict"], dt_ms=dt * 1e3, base=base,

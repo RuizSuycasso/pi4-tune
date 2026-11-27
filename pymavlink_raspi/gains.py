@@ -30,6 +30,20 @@ def read_all(link):
     return {AXES[ax]: read_axis(link, ax) for ax in range(3)}
 
 
+EXTRA_PARAMS = ("IMU_GYRO_CUTOFF", "IMU_DGYRO_CUTOFF") + tuple(f"MC_{a}RATE_K" for a in AXES)
+
+
+def read_extra(link):
+    """Tham so anh huong toi vong rate ma bo toi uu khong chinh: bo loc gyro va he so K. Thieu tham so -> None."""
+    out = {}
+    for n in EXTRA_PARAMS:
+        try:
+            out[n] = link.param_get(n)
+        except Exception:
+            out[n] = None
+    return out
+
+
 def validate(new, current, expected_base):
     if len(new) != 3 or not all(math.isfinite(v) and v >= 0 for v in new):
         raise GainError(f"Gains de xuat khong hop le: {new}")

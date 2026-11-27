@@ -50,6 +50,7 @@
   #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--ink); color: var(--bg);
            padding: 8px 16px; border-radius: 8px; display: none; max-width: 90vw; z-index: 5; }
   ul.gates { margin: 4px 0 0; padding-left: 18px; font-size: 13px; color: var(--mute); }
+  .alert { border-left: 3px solid var(--bad); color: var(--bad); padding: 3px 0 3px 8px; margin-top: 6px; font-size: 13px; }
 </style>
 </head>
 <body>
@@ -106,11 +107,21 @@
   <section class="wide">
     <h2>Kết quả tuning <span id="r-meta" style="text-transform:none; letter-spacing:0"></span></h2>
     <div class="scroll"><table>
-      <thead><tr><th>Trục</th><th>Kết luận</th><th>Gains trong log (P, I, D)</th><th>Gains đề xuất (P, I, D)</th><th>Đang có trên PX4</th><th></th></tr></thead>
+      <thead><tr><th>Trục</th><th>Kết luận</th><th>Gains trong log (P, I, D)</th><th>Gains đề xuất (P, I, D) / tỉ lệ so với log</th><th>Đang có trên PX4</th><th></th></tr></thead>
       <tbody id="r-body"><tr><td colspan="6" class="mute">Chưa có kết quả.</td></tr></tbody>
     </table></div>
     <p class="note">Đề xuất dựa trên mô hình nhận dạng từ log, chưa được bay kiểm chứng. Ghi từng trục một, bay thử ở độ cao an toàn,
       phi công sẵn sàng lấy lại quyền; nếu rung hoặc mất ổn định thì hạ cánh và bấm Hoàn nguyên.</p>
+  </section>
+
+  <section>
+    <h2>Tham số PX4 ảnh hưởng vòng rate <button id="b-refgains" style="float:right; padding:2px 9px">Đọc lại</button></h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Tham số</th><th>Trên PX4</th><th>Trong log đã tính</th></tr></thead>
+      <tbody id="p-body"><tr><td colspan="3" class="mute">Chưa đọc.</td></tr></tbody>
+    </table></div>
+    <p class="note">Bộ tối ưu chỉ chỉnh P/I/D. Bộ lọc gyro (IMU_*_CUTOFF) và hệ số K không được chỉnh nhưng ảnh hưởng trực tiếp tới
+      độ rung và độ trễ; K ≠ 1 nghĩa là PX4 nhân thêm hệ số này vào P/I/D.</p>
   </section>
 
   <section>
@@ -207,20 +218,45 @@ function render() {
     if (ok && r.canh_bao) verdict.append(h("div", {class: "warn"}, "Một số cổng chất lượng dữ liệu KHÔNG đạt (danh sách dưới) — chỉ tham khảo, bạn tự xem xét trước khi ghi."));
     if (r.gates_fail.length) verdict.append(h("ul", {class: "gates"}, ...r.gates_fail.map(g => h("li", {}, g))));
     if (ok && r.ms) verdict.append(h("div", {class: "mute"}, "Ms = " + r.ms.toFixed(2)));
+    const alerts = [];
+    if (r.cham_mep && r.cham_mep.length) alerts.push("Gains chạm mép vùng tìm kiếm (" + r.cham_mep.join(", ") +
+      "): bộ tối ưu bị đẩy tới giới hạn, thường do mô hình sai — không nên ghi.");
+    if (r.mo_hinh_yeu && r.mo_hinh_yeu.length) alerts.push("Mô hình không đáng tin: " + r.mo_hinh_yeu.join("; ") +
+      ". Bay lại, đánh cần dứt khoát hơn trên trục này.");
+    for (const a of alerts) verdict.append(h("div", {class: "alert"}, a));
+    const shown = r.gains || r.gains_toi_uu;
+    const gcell = h("td", {class: "num"}, shown ? h("span", {class: r.gains ? "" : "mute"}, g3(shown)) : "–");
+    if (!r.gains && r.gains_toi_uu) gcell.append(h("div", {class: "mute"}, "(kết quả tối ưu, không đề xuất)"));
+    if (r.ti_le) gcell.append(h("div", {class: r.cham_mep && r.cham_mep.length ? "bad" : "mute"}, r.ti_le.map(x => x === null ? "?" : "×" + x.toFixed(2)).join("  ·  ")));
     let btn = null;
     if (ok && r.da_ghi) btn = h("span", {class: "ok"}, "Đã ghi");
-    else if (ok) btn = h("button", {class: r.canh_bao ? "" : "primary", disabled: !canFC, onclick: () => {
+    else if (ok) btn = h("button", {class: r.canh_bao || alerts.length ? "" : "primary", disabled: !canFC, onclick: () => {
       if (confirm("Ghi gains " + name + " vào PX4?\n\nMới:  " + g3(r.gains) + "\nCũ:   " + g3(r.baseline) +
+                  (alerts.length ? "\n\nCẢNH BÁO NGHIÊM TRỌNG:\n- " + alerts.join("\n- ") : "") +
                   (r.canh_bao ? "\n\nCẢNH BÁO: một số cổng chất lượng dữ liệu không đạt (xem danh sách phía trên). Đề xuất này chỉ tham khảo." : "") +
                   "\n\nGains cũ được lưu để hoàn nguyên. Hãy bay thử thận trọng sau khi ghi.")) act({action: "apply", axis: name});
     }}, "Ghi vào PX4");
     rows.push(h("tr", {}, h("td", {}, h("b", {}, name)), verdict, h("td", {class: "num"}, g3(r.baseline)),
-      h("td", {class: "num"}, g3(r.gains)), h("td", {class: "num"}, g3(S.fc_gains && S.fc_gains[name])), h("td", {}, btn)));
+      gcell, h("td", {class: "num"}, g3(S.fc_gains && S.fc_gains[name])), h("td", {}, btn)));
   } else if (S.fc_gains) for (const name of AX) {
     rows.push(h("tr", {}, h("td", {}, h("b", {}, name)), h("td", {class: "mute"}, "chưa tính"), h("td", {}, "–"), h("td", {}, "–"),
       h("td", {class: "num"}, g3(S.fc_gains[name])), h("td", {})));
   }
   fill($("r-body"), rows, "Chưa có kết quả.");
+
+  const fromLog = {};
+  if (R) for (const r of Object.values(R.axes)) Object.assign(fromLog, r.tham_so_px4 || {});
+  const pnames = ["IMU_GYRO_CUTOFF", "IMU_DGYRO_CUTOFF", "MC_ROLLRATE_K", "MC_PITCHRATE_K", "MC_YAWRATE_K"];
+  const pv = v => v === null || v === undefined ? "–" : (+v).toFixed(v % 1 ? 3 : 0);
+  $("b-refgains").disabled = !canFC;
+  fill($("p-body"), (S.fc_params || Object.keys(fromLog).length) ? pnames.map(n => {
+    const fc = S.fc_params ? S.fc_params[n] : undefined, lg = fromLog[n];
+    const badK = n.endsWith("_K") && [fc, lg].some(v => v !== null && v !== undefined && Math.abs(v - 1) > 1e-6);
+    const diff = fc !== null && fc !== undefined && lg !== null && lg !== undefined && Math.abs(fc - lg) > 1e-6;
+    const note = badK ? "K ≠ 1: PX4 nhân thêm hệ số này vào P/I/D" : diff ? "khác log: kết quả tính không ứng với cấu hình hiện tại" : null;
+    return h("tr", {}, h("td", {}, n, note ? h("div", {class: "bad"}, note) : null),
+      h("td", {class: "num"}, pv(fc)), h("td", {class: "num"}, pv(lg)));
+  }) : [], "Chưa đọc.");
 
   fill($("bk-body"), S.backups.map(b => h("tr", {},
     h("td", {}, h("b", {}, b.axis), h("div", {class: "mute"}, b.time)),
@@ -266,6 +302,7 @@ document.querySelectorAll(".o-axis").forEach(c => c.onchange = sendOptions);
 $("b-fetch").onclick = () => act({action: "fetch_and_tune"});
 $("b-cancel").onclick = () => act({action: "cancel"});
 $("b-reflogs").onclick = () => act({action: "refresh_logs"});
+$("b-refgains").onclick = () => act({action: "refresh_gains"});
 poll(); setInterval(poll, 1000);
 </script>
 </body>

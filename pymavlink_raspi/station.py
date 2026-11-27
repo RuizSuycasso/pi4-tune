@@ -46,6 +46,7 @@ class Station:
         self._known = None                   # {(time_utc, size)} cac log da co truoc chuyen bay
         self._fc_logs = None
         self._fc_gains = None
+        self._fc_params = None
         self._retry_at = 0.0
         self._armed_at = None
         self._last_flight_s = None
@@ -84,7 +85,7 @@ class Station:
                 "min_flight_s": self.min_flight_s,
                 "flight_s": round(time.monotonic() - self._armed_at, 0) if self._armed_at else None,
                 "last_flight_s": self._last_flight_s,
-                "fc_logs": self._fc_logs, "fc_gains": self._fc_gains, "results": self._results,
+                "fc_logs": self._fc_logs, "fc_gains": self._fc_gains, "fc_params": self._fc_params, "results": self._results,
                 "local_logs": self._local_logs(), "backups": gains.list_backups(self.backup_dir),
                 "tune_script": self.tune_script, "events": list(self._events)[-120:],
             }
@@ -172,6 +173,7 @@ class Station:
     def _refresh_gains(self):
         self.link.require_ready()
         self._fc_gains = gains.read_all(self.link)
+        self._fc_params = gains.read_extra(self.link)
 
     def _refresh_logs(self):
         self.link.require_ready()

@@ -8,6 +8,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 AXES = ("ROLL", "PITCH", "YAW")
+BOUND_LO, BOUND_HI = 0.25, 4.0      # vung tim kiem cua bo toi uu: [0.25, 4] x gains dang bay (px4_hybrid_bo_tune.run)
+EDGE_TOL = 0.03                     # trong 3% cua mep = coi nhu cham mep
+MODEL_GATES = ("cong_cu_manh>=0.05", "rollout_skill>=0.3")    # khong dat = mo hinh khong dang tin
 
 
 def find_tune_script(explicit=None):
@@ -43,16 +46,33 @@ def run_tune(script, ulog, axes, out_dir, acro=False, on_line=None, holder=None)
     return proc.wait()
 
 
-def read_results(out_dir, ulog, axes):
-    """{ten truc: {'verdict', 'baseline', 'gains', 'gates_fail', 'ms', 'canh_bao'}} tu cac file proposal_<log>_axis<N>.json.
+def edge_info(gains, base):
+    """(ti le moi/cu tung he so, danh sach he so cham mep vung tim kiem nhu 'I /4', 'D x4')."""
+    ratio, edge = [], []
+    for k, g, b in zip("PID", gains, base):
+        r = g / b if b else None
+        ratio.append(r)
+        if r is None:
+            continue
+        if r <= BOUND_LO * (1 + EDGE_TOL):
+            edge.append(f"{k} /4")
+        elif r >= BOUND_HI * (1 - EDGE_TOL):
+            edge.append(f"{k} x4")
+    return ratio, edge
 
-    'canh_bao' = True nghia la co de xuat (verdict == 'de_xuat') nhung mot so cong CHAT LUONG DU LIEU
-    (khong phai cong bat buoc du_dai>=30s) khong dat; xem pi_tune.py muc che do 'canh_bao'. Phi cong
-    nen doc gates_fail truoc khi quyet dinh ap dung."""
+
+def read_results(out_dir, ulog, axes):
+    """{ten truc: {...}} tu cac file proposal_<log>_axis<N>.json.
+
+    'canh_bao': co de xuat nhung mot so cong chat luong du lieu khong dat.
+    'mo_hinh_yeu': cac cong cho thay mo hinh khong dang tin (cong cu yeu, du bao kem).
+    'cham_mep': he so ket qua toi uu nam sat mep vung tim kiem [/4, x4] -- dau hieu toi uu chay theo mo hinh sai.
+    'tham_so_px4': IMU_*_CUTOFF va MC_*RATE_K trong log."""
     tag = os.path.splitext(os.path.basename(ulog))[0]
     res = {}
     for ax in axes:
-        row = {"axis": ax, "verdict": "loi", "baseline": None, "gains": None, "gates_fail": [], "ms": None, "canh_bao": False}
+        row = {"axis": ax, "verdict": "loi", "baseline": None, "gains": None, "gates_fail": [], "ms": None, "canh_bao": False,
+               "mo_hinh_yeu": [], "cham_mep": [], "ti_le": None, "gains_toi_uu": None, "tham_so_px4": None}
         p = os.path.join(out_dir, f"proposal_{tag}_axis{ax}.json")
         if os.path.isfile(p):
             with open(p) as f:
@@ -60,8 +80,15 @@ def read_results(out_dir, ulog, axes):
             row["verdict"] = rep.get("verdict", "loi")
             row["baseline"] = rep.get("baseline")
             row["canh_bao"] = bool(rep.get("canh_bao_chat_luong_du_lieu", False))
-            row["gates_fail"] = [f"{k}: {v['info']}" for k, v in rep.get("gates", {}).items() if not v["ok"]]
+            gates = rep.get("gates", {})
+            row["gates_fail"] = [f"{k}: {v['info']}" for k, v in gates.items() if not v["ok"]]
+            row["mo_hinh_yeu"] = [f"{k}: {gates[k]['info']}" for k in MODEL_GATES if k in gates and not gates[k]["ok"]]
+            row["tham_so_px4"] = rep.get("tham_so_px4")
             kq = rep.get("ket_qua", {})
+            if "BO" in kq:                                       # ca khi khong de xuat: van cho phi cong xem ket qua toi uu
+                g, b = kq["BO"]["gains"], row["baseline"] or kq["baseline"]["gains"]
+                row["gains_toi_uu"] = g
+                row["ti_le"], row["cham_mep"] = edge_info(g, b)
             if row["verdict"] == "de_xuat":
                 row["gains"] = kq["BO"]["gains"]
                 row["ms"] = kq["BO"].get("Ms_manh")
