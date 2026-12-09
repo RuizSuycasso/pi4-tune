@@ -1,8 +1,9 @@
 """
-Tram tuning PID tren Raspberry Pi 4: ket noi PX4 qua UART, tu tai ULog sau khi ha canh, chay pi_tune.py,
-va phuc vu giao dien web de theo doi / xac nhan ghi gains tu mat dat qua WiFi.
+Tram tuning PID tren Raspberry Pi 4: ket noi PX4 qua UART, kich thich chirp qua Offboard khi phi cong gat cong tac,
+tu tai ULog sau khi ha canh, chay tune/pi_tune.py --offboard, va phuc vu giao dien web de theo doi / bat kich thich /
+xac nhan ghi gains tu mat dat qua WiFi.
 
-Pi KHONG dieu khien bay. Phi cong van hanh UAV bang tay dieu khien.
+Phi cong arm, cat canh, ha canh va tu gat sang Offboard; Pi chi phat goc dat (chirp) trong Offboard roi xin tro ve che do cu.
 
 Vi du:
   python3 main.py                                  # /dev/serial0 @ 921600, web o cong 8080
@@ -12,6 +13,7 @@ Mo trinh duyet: http://<ip cua Pi>:8080   (hotspot cua Pi: http://10.42.0.1:8080
 """
 import argparse
 import json
+import math
 import os
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,6 +22,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from connection import Link  # noqa: E402
 from station import Station  # noqa: E402
+
+
+def clean(o):
+    """NaN/Infinity -> None: JSON chuan (trinh duyet) khong doc duoc NaN/Infinity ma Python ghi ra."""
+    if isinstance(o, float):
+        return o if math.isfinite(o) else None
+    if isinstance(o, dict):
+        return {k: clean(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [clean(v) for v in o]
+    return o
 
 
 def make_handler(station):
@@ -40,7 +53,7 @@ def make_handler(station):
             self.wfile.write(body)
 
         def _json(self, code, obj):
-            self._send(code, json.dumps(obj, default=float).encode())
+            self._send(code, json.dumps(clean(obj), default=float, allow_nan=False).encode())
 
         def do_GET(self):
             path = self.path.split("?")[0]
@@ -81,17 +94,19 @@ def make_handler(station):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):                      # thong bao co dau tieng Viet: khong de loi ma hoa console
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--device", default="/dev/serial0", help="cong UART hoac chuoi ket noi mavutil (udpin:..., tcp:...)")
     ap.add_argument("--baud", type=int, default=921600, help="phai trung SER_TEL2_BAUD tren PX4")
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--data", default=os.path.join(HERE, "data"), help="noi luu log, ket qua, sao luu gains")
-    ap.add_argument("--tune-script", help="duong dan pi_tune.py (mac dinh: tu tim trong pi4_bundle)")
-    ap.add_argument("--min-flight", type=float, default=30.0, help="chuyen bay ngan hon so giay nay thi khong tu dong tai log")
+    ap.add_argument("--tune-script", help="duong dan pi_tune.py (mac dinh: ../tune/pi_tune.py)")
     a = ap.parse_args()
 
-    station = Station(Link(a.device, a.baud), a.data, a.tune_script, a.min_flight)
+    station = Station(Link(a.device, a.baud), a.data, a.tune_script)
     station.start()
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(station))
     srv.daemon_threads = True

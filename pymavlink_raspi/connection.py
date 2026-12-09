@@ -1,10 +1,10 @@
 """
 Ket noi MAVLink giua Raspberry Pi va PX4 qua UART (pymavlink).
 
-Pi la may tinh dong hanh THU DONG: nghe telemetry, tai log, doc/ghi tham so khi da disarm.
-Module nay KHONG gui lenh arm, doi che do bay hay setpoint nao.
+Module nay: nghe telemetry, tai log, doc/ghi tham so (khi da disarm). Khong bao gio gui lenh arm/disarm.
+Setpoint Offboard va lenh xin tro ve che do cu chi do excite.py gui (qua send()), khi phi cong da tu gat sang Offboard.
 
-Mot luong doc duy nhat so huu cong serial; cac module khac nhan ban tin qua listen().
+Mot luong doc duy nhat so huu cong serial; cac module khac nhan ban tin qua listen() va gui qua send() (co khoa).
 """
 import contextlib
 import math

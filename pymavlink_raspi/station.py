@@ -1,7 +1,10 @@
 """
-Dieu phoi quy trinh tren Pi:  cho bay -> (disarm) tai ULog -> chay pi_tune.py -> cho nguoi dung xac nhan -> ghi gains.
+Dieu phoi quy trinh tren Pi:
+  phi cong cat canh (Position) -> bat kich thich tren web -> phi cong gat Offboard -> Pi chirp 1 truc -> Pi xin tro ve Position
+  -> (lap lai cho truc con lai) -> ha canh, disarm -> Pi tai ULog -> pi_tune.py --offboard -> nguoi dung xac nhan ghi gains tung truc.
 
-Moi viec dung den PX4 (tai log, doc/ghi tham so) chi chay khi da disarm va moi luc chi co mot viec.
+Viec dung den PX4 ngoai kich thich (tai log, doc/ghi tham so) chi chay khi da disarm va moi luc chi co mot viec.
+Kich thich (excite.py) chi phat setpoint khi may bay dang treo on dinh tren khong va phi cong tu gat sang Offboard.
 """
 import collections
 import json
@@ -9,6 +12,7 @@ import os
 import threading
 import time
 
+import excite
 import gains
 import log_download as logdl
 import tuner
@@ -17,29 +21,34 @@ PHASES = {
     "cho_ket_noi": "Chờ kết nối PX4",
     "san_sang": "Sẵn sàng (đã disarm)",
     "dang_bay": "Đang bay – chỉ theo dõi",
+    "cho_offboard": "Kích thích: chờ điều kiện / chờ gạt Offboard",
+    "kich_thich": "Đang kích thích chirp (Offboard)",
+    "tra_quyen": "Kích thích xong – đang xin trở về chế độ trước",
     "tai_log": "Đang tải ULog từ PX4",
     "dang_tinh": "Đang nhận dạng + tối ưu PID",
     "cho_xac_nhan": "Có đề xuất – chờ xác nhận ghi gains",
 }
+EXC_PHASE = {"cho": "cho_offboard", "chirp": "kich_thich", "tra": "tra_quyen"}
 POST_DISARM_DELAY_S = 5.0          # cho logger cua PX4 dong file sau khi disarm
+AXIS_ID = {"roll": 0, "pitch": 1}
 
 
 class Station:
-    def __init__(self, link, data_dir, tune_script=None, min_flight_s=30.0):
+    def __init__(self, link, data_dir, tune_script=None):
         self.link = link
         self.data_dir = os.path.abspath(data_dir)
         self.logs_dir = os.path.join(self.data_dir, "logs")
         self.out_dir = os.path.join(self.data_dir, "out")
         self.backup_dir = os.path.join(self.data_dir, "backups")
-        for d in (self.logs_dir, self.out_dir, self.backup_dir):
+        self.chirp_dir = os.path.join(self.data_dir, "chirp")
+        for d in (self.logs_dir, self.out_dir, self.backup_dir, self.chirp_dir):
             os.makedirs(d, exist_ok=True)
         self.tune_script = tuner.find_tune_script(tune_script)
-        self.min_flight_s = min_flight_s
-        self.auto, self.axes, self.acro = True, [0, 1], False
+        self.auto, self.axes = True, [0, 1]
         self._lock = threading.RLock()
         self._events = collections.deque(maxlen=300)
         self._seq = 0
-        self._job = None                     # ten viec dang chay
+        self._job = None                     # ten viec dang chay (chi khi disarm)
         self._cancel = threading.Event()
         self._proc = {}
         self._progress = None
@@ -50,10 +59,12 @@ class Station:
         self._retry_at = 0.0
         self._armed_at = None
         self._last_flight_s = None
+        self._flight_chirps = []             # ket qua kich thich trong chuyen bay hien tai / gan nhat
         self._results = self._load_results()
+        self.exciter = excite.Exciter(link, self.chirp_dir, self.event, self._on_chirp_done, lambda: self._fc_params or {})
         link.on_event, link.on_arm_change = self.event, self._on_arm_change
         if not self.tune_script:
-            self.event("CANH BAO: khong tim thay pi_tune.py canh px4_hybrid_bo_tune.py (dung --tune-script)")
+            self.event("CANH BAO: khong tim thay tune/pi_tune.py (dung --tune-script)")
 
     def start(self):
         self.link.start()
@@ -64,13 +75,19 @@ class Station:
         with self._lock:
             self._seq += 1
             self._events.append({"n": self._seq, "t": time.strftime("%H:%M:%S"), "text": str(text)})
-        print(f"[{time.strftime('%H:%M:%S')}] {text}", flush=True)
+        try:                                                     # nhat ky ra man hinh khong bao gio duoc lam chet luong goi
+            print(f"[{time.strftime('%H:%M:%S')}] {text}", flush=True)
+        except Exception:
+            pass
 
     def state(self):
         link = self.link.snapshot()
+        exc = self.exciter.snapshot()
         with self._lock:
             if not link["connected"]:
                 phase = "cho_ket_noi"
+            elif exc["active"] and exc["phase"] in EXC_PHASE:
+                phase = EXC_PHASE[exc["phase"]]
             elif link["armed"]:
                 phase = "dang_bay"
             elif self._job in ("tai_log", "dang_tinh"):
@@ -81,10 +98,9 @@ class Station:
                 phase = "san_sang"
             return {
                 "link": link, "phase": phase, "phase_text": PHASES[phase], "job": self._job,
-                "progress": self._progress, "auto": self.auto, "axes": self.axes, "acro": self.acro,
-                "min_flight_s": self.min_flight_s,
+                "progress": self._progress, "auto": self.auto, "axes": self.axes,
                 "flight_s": round(time.monotonic() - self._armed_at, 0) if self._armed_at else None,
-                "last_flight_s": self._last_flight_s,
+                "last_flight_s": self._last_flight_s, "exciter": exc, "flight_chirps": list(self._flight_chirps),
                 "fc_logs": self._fc_logs, "fc_gains": self._fc_gains, "fc_params": self._fc_params, "results": self._results,
                 "local_logs": self._local_logs(), "backups": gains.list_backups(self.backup_dir),
                 "tune_script": self.tune_script, "events": list(self._events)[-120:],
@@ -108,27 +124,42 @@ class Station:
         with open(os.path.join(self.data_dir, "last_result.json"), "w") as f:
             json.dump(self._results, f, indent=1)
 
-    # ------------------------------------------------------------ su kien arm / disarm
+    # ------------------------------------------------------------ su kien arm / disarm / kich thich
     def _on_arm_change(self, armed):                             # goi tu luong doc MAVLink: khong duoc chan
         if armed:
             self._armed_at = time.monotonic()
-            self.event("UAV da ARM - Pi chi theo doi, khong thao tac voi PX4")
+            with self._lock:
+                self._flight_chirps = []
+            self.event("UAV da ARM - Pi khong tai log / ghi tham so khi dang bay")
             if self._job == "tai_log":
                 self._cancel.set()
             return
         dur = time.monotonic() - self._armed_at if self._armed_at else 0.0
         self._armed_at, self._last_flight_s = None, round(dur, 0)
         self.event(f"UAV da DISARM sau {dur:.0f} s")
+        if self.exciter.active:
+            self.exciter.stop("disarm")
+        with self._lock:
+            axes = sorted({AXIS_ID[c["axis"]] for c in self._flight_chirps if c["ket_qua"] == "hoan_tat" and not c["bench"]})
+        if not axes:
+            if self._flight_chirps:
+                self.event("Khong co truc nao kich thich tron ven: khong tu dong tai log")
+            return
         if not self.auto:
+            self.event(f"Co kich thich tron ven truc {[tuner.AXES[a] for a in axes]}; tu dong dang tat - bam 'Tai log moi nhat & tinh'")
             return
-        if dur < self.min_flight_s:
-            self.event(f"Chuyen bay ngan hon {self.min_flight_s:.0f} s: khong tu dong tai log")
-            return
-        threading.Timer(POST_DISARM_DELAY_S, self._auto_pipeline).start()
+        threading.Timer(POST_DISARM_DELAY_S, self._auto_pipeline, args=(axes,)).start()
 
-    def _auto_pipeline(self):
+    def _on_chirp_done(self, res):
+        with self._lock:
+            self._flight_chirps.append(res)
+        ok = res["ket_qua"] == "hoan_tat"
+        self.event(f"Kich thich {res['axis'].upper()}: {res['ket_qua']}" + (" (thu tren mat dat)" if res["bench"] else "") +
+                   ("" if ok else " - kich thich tat; bat lai tren web neu muon thu tiep"))
+
+    def _auto_pipeline(self, axes):
         try:
-            self._start("tai_log", lambda: self._pipeline(None))
+            self._start("tai_log", lambda: self._pipeline(None, axes))
         except Exception as e:
             self.event(f"Khong tu dong chay duoc: {e}")
 
@@ -153,7 +184,7 @@ class Station:
         threading.Thread(target=run, name="job-" + name, daemon=True).start()
 
     def _tick(self):
-        """Khi vua co ket noi va da disarm: chup danh sach log + doc gains hien tai."""
+        """Khi vua co ket noi va da disarm: chup danh sach log + doc gains/tham so hien tai."""
         while True:
             time.sleep(1.0)
             need = self._known is None or self._fc_gains is None
@@ -174,6 +205,9 @@ class Station:
         self.link.require_ready()
         self._fc_gains = gains.read_all(self.link)
         self._fc_params = gains.read_extra(self.link)
+        for n, m, block in excite.config_problems(self._fc_params):
+            if n:
+                self.event(f"{'CHAN KICH THICH' if block else 'Luu y'}: {n} {m}")
 
     def _refresh_logs(self):
         self.link.require_ready()
@@ -184,7 +218,7 @@ class Station:
         return entries
 
     # ------------------------------------------------------------ tai log + tinh
-    def _pipeline(self, log_id):
+    def _pipeline(self, log_id, axes=None):
         self.link.require_ready()
         known = self._known
         entries = logdl.list_logs(self.link)
@@ -210,24 +244,24 @@ class Station:
             logdl.download(self.link, entry, path, progress=prog, cancel=self._cancel)
             self.event(f"Tai xong {os.path.basename(path)} trong {time.monotonic() - t0:.0f} s")
         self._known = {(e["time_utc"], e["size"]) for e in entries}
-        self._tune(path)
+        self._tune(path, axes)
 
-    def _tune(self, path):
+    def _tune(self, path, axes=None):
         if not self.tune_script:
-            raise RuntimeError("Khong tim thay pi_tune.py")
+            raise RuntimeError("Khong tim thay tune/pi_tune.py")
         with self._lock:
             self._job, self._progress = "dang_tinh", None
-            axes, acro = sorted(self.axes), self.acro
+            axes = sorted(axes or self.axes)
         tag = os.path.splitext(os.path.basename(path))[0]
         out = os.path.join(self.out_dir, tag)
-        self.event(f"Chay pi_tune.py tren {os.path.basename(path)}, truc {[tuner.AXES[a] for a in axes]}" + (" (--acro)" if acro else ""))
+        self.event(f"Chay pi_tune.py --offboard tren {os.path.basename(path)}, truc {[tuner.AXES[a] for a in axes]}")
         t0 = time.monotonic()
         tail = collections.deque(maxlen=3)
 
         def on_line(line):
             tail.append(line)
             self.event("tune| " + line)
-        rc = tuner.run_tune(self.tune_script, path, axes, out, acro, on_line, self._proc)
+        rc = tuner.run_tune(self.tune_script, path, axes, out, True, on_line, self._proc)
         if self._cancel.is_set():
             raise logdl.Cancelled()
         if rc != 0:
@@ -247,14 +281,18 @@ class Station:
             with self._lock:
                 if "auto" in req:
                     self.auto = bool(req["auto"])
-                if "acro" in req:
-                    self.acro = bool(req["acro"])
                 if "axes" in req:
                     axes = sorted({int(x) for x in req["axes"]})
-                    if not axes or any(x not in (0, 1, 2) for x in axes):
-                        raise ValueError("Phai chon it nhat mot truc (0, 1, 2)")
+                    if not axes or any(x not in (0, 1) for x in axes):
+                        raise ValueError("Phai chon it nhat mot truc (0 roll, 1 pitch)")
                     self.axes = axes
             return "Da luu tuy chon"
+        # kich thich: duoc phep khi dang bay (day la luc duy nhat no co tac dung)
+        if a == "excite_start":
+            self.exciter.start(req.get("axes") or [], req.get("cfg") or {})
+            return "Đã bật kích thích: chờ đủ điều kiện rồi phi công gạt Offboard"
+        if a == "excite_stop":
+            return self.exciter.stop()
         if a == "cancel":
             self._cancel.set()
             proc = self._proc.get("proc")
@@ -268,14 +306,16 @@ class Station:
                 raise ValueError("Khong co file log nay tren Pi")
             self._start("dang_tinh", lambda: self._tune(path))
             return "Bat dau tinh"
-        # cac lenh con lai deu dung den PX4
+        # cac lenh con lai deu dung den PX4 va chi chay khi da disarm
         self.link.require_ready()
+        if self.exciter.active:
+            raise RuntimeError("Kích thích đang bật: bấm Dừng trước")
         if a == "refresh_logs":
             self._start("khoi_tao", self._refresh_logs)
             return "Dang doc danh sach log"
         if a == "refresh_gains":
             self._start("khoi_tao", self._refresh_gains)
-            return "Dang doc gains"
+            return "Dang doc gains va tham so"
         if a == "fetch_and_tune":
             log_id = req.get("id")
             log_id = None if log_id is None else int(log_id)
@@ -288,7 +328,7 @@ class Station:
             with self._lock:
                 row = (self._results or {}).get("axes", {}).get(name)
                 if not row or row["verdict"] != "de_xuat" or not row.get("gains"):
-                    raise ValueError(f"Truc {name} khong co de xuat qua het cong an toan")
+                    raise ValueError(f"Truc {name} khong co de xuat qua cac cong bat buoc")
                 log = self._results["log"]
             self._start("ghi_gains", lambda: self._apply(name, row, log))
             return f"Dang ghi gains {name}"

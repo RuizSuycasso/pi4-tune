@@ -2,3 +2,5 @@ numpy
 scipy
 scikit-learn
 pyulog
+pymavlink
+pyserial

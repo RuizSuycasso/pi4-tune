@@ -8,10 +8,12 @@
   :root {
     --bg: #f4f5f7; --card: #ffffff; --ink: #1c2330; --mute: #667085; --line: #e2e5ea;
     --ok: #17804a; --warn: #b25e09; --bad: #c0362c; --accent: #1f5fd1; --chip: #eef1f5;
+    --okbg: #e3f4ea; --warnbg: #fdf0e1; --badbg: #fbe7e5;
   }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #11151b; --card: #1a2029; --ink: #e6e9ee; --mute: #94a0b2; --line: #2b3440;
-            --ok: #4cc38a; --warn: #f0a44b; --bad: #f2776b; --accent: #6ea2ff; --chip: #242c38; }
+            --ok: #4cc38a; --warn: #f0a44b; --bad: #f2776b; --accent: #6ea2ff; --chip: #242c38;
+            --okbg: #173325; --warnbg: #3a2a16; --badbg: #3b1d1b; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, "Segoe UI", Roboto, sans-serif; }
@@ -20,7 +22,6 @@
   header h1 { font-size: 16px; margin: 0 8px 0 0; }
   .chip { background: var(--chip); border-radius: 999px; padding: 3px 11px; font-size: 13px; white-space: nowrap; }
   .chip.ok { color: var(--ok); } .chip.warn { color: var(--warn); } .chip.bad { color: var(--bad); }
-  .chip b { font-weight: 600; }
   main { max-width: 1100px; margin: 0 auto; padding: 14px; display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); }
   section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
   section.wide { grid-column: 1 / -1; }
@@ -37,6 +38,9 @@
   button:disabled { opacity: .45; cursor: not-allowed; }
   .row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 8px 0; }
   label { white-space: nowrap; }
+  input[type=number] { width: 78px; font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); }
+  select { font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--ink); }
+  .field { display: inline-flex; flex-direction: column; font-size: 12px; color: var(--mute); gap: 2px; }
   progress { width: 100%; height: 12px; }
   table { border-collapse: collapse; width: 100%; font-size: 14px; }
   th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -50,7 +54,12 @@
   #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--ink); color: var(--bg);
            padding: 8px 16px; border-radius: 8px; display: none; max-width: 90vw; z-index: 5; }
   ul.gates { margin: 4px 0 0; padding-left: 18px; font-size: 13px; color: var(--mute); }
+  ul.gates li.hard { color: var(--bad); }
   .alert { border-left: 3px solid var(--bad); color: var(--bad); padding: 3px 0 3px 8px; margin-top: 6px; font-size: 13px; }
+  .xstat { border-radius: 8px; padding: 10px 12px; font-size: 17px; font-weight: 600; background: var(--chip); }
+  .xstat.ok { background: var(--okbg); color: var(--ok); } .xstat.warn { background: var(--warnbg); color: var(--warn); }
+  .xstat.bad { background: var(--badbg); color: var(--bad); }
+  .xstat small { display: block; font-weight: 400; font-size: 13px; margin-top: 2px; }
 </style>
 </head>
 <body>
@@ -63,6 +72,42 @@
   <span id="c-web" class="chip bad" style="display:none">Mất kết nối tới Pi</span>
 </header>
 <main>
+  <section class="wide">
+    <h2>Kích thích Offboard</h2>
+    <div id="x-status" class="xstat">…</div>
+    <div id="x-prog" style="display:none; margin-top:8px"><progress id="x-bar" max="1" value="0"></progress></div>
+    <div class="row">
+      <span class="mute">Trục (theo thứ tự, mỗi lần gạt Offboard một trục):</span>
+      <label><input type="checkbox" class="x-axis" value="roll" checked> Roll</label>
+      <label><input type="checkbox" class="x-axis" value="pitch" checked> Pitch</label>
+    </div>
+    <div class="row">
+      <label class="field">Mức<select id="x-preset"></select></label>
+      <label class="field">Biên độ (°)<input type="number" id="x-amp_deg" step="0.5" min="0.5" max="8"></label>
+      <label class="field">f0 (Hz)<input type="number" id="x-f0" step="0.1" min="0.05"></label>
+      <label class="field">f1 (Hz)<input type="number" id="x-f1" step="1" max="20"></label>
+      <label class="field">Thời gian (s)<input type="number" id="x-duration" step="5" min="35"></label>
+      <label class="field">Quét<select id="x-sweep"><option value="log">log</option><option value="lin">lin</option></select></label>
+      <label class="field">Số lượt<input type="number" id="x-repeat" step="1" min="1" max="4"></label>
+    </div>
+    <div class="row">
+      <label title="Máy arm dưới đất, ĐÃ THÁO CÁNH: thử vào/ra Offboard, ga = 0"><input type="checkbox" id="x-bench"> Thử trên mặt đất (đã tháo cánh)</label>
+      <span id="x-hz" class="mute"></span>
+    </div>
+    <div id="x-warn"></div>
+    <div class="row">
+      <button id="x-start" class="primary">Bật – chờ Offboard</button>
+      <button id="x-stop" class="danger">Dừng</button>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>Trục</th><th>Kết quả</th><th>Thời gian chirp</th><th>Nhịp phát</th><th>File</th></tr></thead>
+      <tbody id="x-body"><tr><td colspan="5" class="mute">Chưa kích thích trong chuyến bay này.</td></tr></tbody>
+    </table></div>
+    <p class="note">Trình tự: phi công arm, cất cánh ở Position, lên độ cao an toàn → bấm <b>Bật</b> → khi ô trên báo <b>SẴN SÀNG</b>, phi công
+      gạt sang Offboard → Pi chirp một trục rồi xin trở về chế độ cũ → gạt Offboard lần nữa cho trục tiếp theo. Gạt công tắc để lấy lại quyền
+      bất cứ lúc nào. Offboard không giữ vị trí: máy có thể trôi theo gió, cần bãi trống. Chỉ lên 15–20 Hz sau khi các lượt 4 và 6 Hz đã ổn.</p>
+  </section>
+
   <section>
     <h2>Trạng thái</h2>
     <div id="phase" class="phase">…</div>
@@ -76,16 +121,14 @@
       <button id="b-cancel">Huỷ</button>
     </div>
     <div class="row">
-      <label><input type="checkbox" id="o-auto"> Tự động chạy sau khi disarm</label>
+      <label><input type="checkbox" id="o-auto"> Tự động tải &amp; tính sau khi disarm (khi có trục chirp trọn vẹn)</label>
     </div>
     <div class="row">
-      <span class="mute">Trục:</span>
+      <span class="mute">Trục tính khi bấm tay:</span>
       <label><input type="checkbox" class="o-axis" value="0"> Roll</label>
       <label><input type="checkbox" class="o-axis" value="1"> Pitch</label>
-      <label><input type="checkbox" class="o-axis" value="2"> Yaw</label>
-      <label title="Chỉ dùng khi log bay ACRO không có vehicle_torque_setpoint"><input type="checkbox" id="o-acro"> --acro</label>
     </div>
-    <p class="note">Pi không điều khiển bay. Mọi thao tác với PX4 chỉ chạy khi UAV đã disarm.</p>
+    <p class="note">Tải log, đọc/ghi tham số chỉ chạy khi UAV đã disarm.</p>
   </section>
 
   <section>
@@ -110,18 +153,18 @@
       <thead><tr><th>Trục</th><th>Kết luận</th><th>Gains trong log (P, I, D)</th><th>Gains đề xuất (P, I, D) / tỉ lệ so với log</th><th>Đang có trên PX4</th><th></th></tr></thead>
       <tbody id="r-body"><tr><td colspan="6" class="mute">Chưa có kết quả.</td></tr></tbody>
     </table></div>
-    <p class="note">Đề xuất dựa trên mô hình nhận dạng từ log, chưa được bay kiểm chứng. Ghi từng trục một, bay thử ở độ cao an toàn,
-      phi công sẵn sàng lấy lại quyền; nếu rung hoặc mất ổn định thì hạ cánh và bấm Hoàn nguyên.</p>
+    <p class="note">Gains là tham số MC_*RATE_P/I/D; hệ số MC_*RATE_K giữ nguyên (đã tính trong mô phỏng). Cổng đánh dấu đỏ là bắt buộc:
+      không đạt thì không có đề xuất. Đề xuất chưa được bay kiểm chứng: ghi từng trục, bay thử ở độ cao an toàn, phi công sẵn sàng lấy lại quyền;
+      rung hoặc mất ổn định thì hạ cánh và bấm Hoàn nguyên.</p>
   </section>
 
   <section>
-    <h2>Tham số PX4 ảnh hưởng vòng rate <button id="b-refgains" style="float:right; padding:2px 9px">Đọc lại</button></h2>
+    <h2>Tham số PX4 <button id="b-refgains" style="float:right; padding:2px 9px">Đọc lại</button></h2>
     <div class="scroll"><table>
       <thead><tr><th>Tham số</th><th>Trên PX4</th><th>Trong log đã tính</th></tr></thead>
       <tbody id="p-body"><tr><td colspan="3" class="mute">Chưa đọc.</td></tr></tbody>
     </table></div>
-    <p class="note">Bộ tối ưu chỉ chỉnh P/I/D. Bộ lọc gyro (IMU_*_CUTOFF) và hệ số K không được chỉnh nhưng ảnh hưởng trực tiếp tới
-      độ rung và độ trễ; K ≠ 1 nghĩa là PX4 nhân thêm hệ số này vào P/I/D.</p>
+    <p class="note">Bộ tối ưu chỉ chỉnh P/I/D. Bộ lọc gyro (IMU_*_CUTOFF) không được chỉnh nhưng ảnh hưởng trực tiếp tới độ rung và độ trễ.</p>
   </section>
 
   <section>
@@ -149,8 +192,9 @@
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-const AX = ["ROLL", "PITCH", "YAW"];
-let S = null, lastEvent = 0, editing = 0;
+const AX = ["ROLL", "PITCH"];
+const XK = ["amp_deg", "f0", "f1", "duration", "sweep", "repeat"];
+let S = null, lastEvent = 0, editing = 0, xDirty = false;
 
 function h(tag, attrs, ...kids) {
   const e = document.createElement(tag);
@@ -167,22 +211,159 @@ function toast(msg) {
 async function act(body) {
   try {
     const r = await fetch("/api/action", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-    const j = await r.json(); toast(j.msg); poll();
-  } catch (e) { toast("Không gửi được lệnh tới Pi"); }
+    const j = await r.json(); toast(j.msg); poll(); return j.ok;
+  } catch (e) { toast("Không gửi được lệnh tới Pi"); return false; }
 }
 const f1 = (v, u = "") => v === null || v === undefined ? "–" : v.toFixed(1) + u;
 const g3 = a => a ? a.map(v => v === null ? "?" : (+v).toFixed(4)).join("  ·  ") : "–";
 const mb = n => (n / 1e6).toFixed(2) + " MB";
 function chip(el, text, cls) { el.textContent = text; el.className = "chip " + (cls || ""); }
-function fill(body, rows, empty) {
-  body.replaceChildren(...(rows.length ? rows : [h("tr", {}, h("td", {class: "mute"}, empty))]));
+function fill(body, rows, empty, cols) {
+  body.replaceChildren(...(rows.length ? rows : [h("tr", {}, h("td", {class: "mute", colspan: cols || 1}, empty))]));
 }
 
+// ------------------------------------------------------------ kich thich
+function xCfg() {
+  const c = {};
+  for (const k of XK) c[k] = k === "sweep" ? $("x-sweep").value : +$("x-" + k).value;
+  c.bench = $("x-bench").checked;
+  return c;
+}
+function xFill(cfg) {
+  for (const k of XK) $("x-" + k).value = cfg[k];
+  $("x-bench").checked = !!cfg.bench;
+}
+function xMatchPreset() {
+  const P = S && S.exciter.presets, c = xCfg();
+  if (!P) return;
+  let m = "tuy_chinh";
+  for (const [k, p] of Object.entries(P)) if (XK.every(x => String(p[x]) === String(c[x]))) m = k;
+  $("x-preset").value = m;
+}
+function xHz(c) { return Math.max(50, Math.min(200, 10 * c.f1)); }
+function renderExciter(X, L) {
+  const st = $("x-status"), q = X.queue.map(a => a.toUpperCase());
+  let cls = "", main = "", sub = "";
+  if (!X.active) {
+    main = "Kích thích đang TẮT";
+    if (X.last) sub = "Lần gần nhất: " + X.last.axis.toUpperCase() + " – " + X.last.ket_qua;
+  } else if (X.phase === "cho") {
+    const bench = X.cfg.bench ? " (thử trên mặt đất)" : "";
+    if (X.problem === null) { cls = "ok"; main = "SẴN SÀNG – phi công gạt sang Offboard (trục " + q[0] + ")" + bench; }
+    else { cls = "warn"; main = "Chờ điều kiện – trục " + q[0] + bench; sub = X.problem; }
+    if (q.length > 1) sub = (sub ? sub + " · " : "") + "Hàng đợi: " + q.join(" → ");
+  } else if (X.phase === "chirp") {
+    const v = X.live;
+    cls = "bad"; main = "ĐANG CHIRP " + (v.axis || "").toUpperCase() + (v.te !== undefined ? "  " + v.te + " / " + v.T + " s · " + v.f + " Hz" : "");
+    sub = v.osc_dps !== undefined ? "Dao động trục kích thích: " + v.osc_dps + " °/s (cắt khi > " + (X.cfg.max_osc * 57.3).toFixed(0) + " °/s)" : "";
+  } else if (X.phase === "tra") {
+    cls = "warn"; main = "Đang xin trở về chế độ trước"; sub = X.live.result ? "Kết quả: " + X.live.result : "";
+  }
+  st.className = "xstat " + cls;
+  st.replaceChildren(...[main, sub ? h("small", {}, sub) : null].filter(x => x !== null));
+  const chirping = X.active && X.phase === "chirp";
+  $("x-prog").style.display = chirping && X.live.T ? "" : "none";
+  if (chirping && X.live.T) $("x-bar").value = X.live.te / X.live.T;
+
+  // o nhap: khi dang bat thi hien cau hinh dang chay; khi tat thi giu gia tri nguoi dung dang sua
+  if (X.active) { xFill(X.cfg); xDirty = false; }
+  else if (!xDirty) xFill(X.cfg);
+  if (!xDirty) xMatchPreset();
+  for (const el of document.querySelectorAll("#x-preset, .x-axis, #x-bench, [id^=x-amp], #x-f0, #x-f1, #x-duration, #x-sweep, #x-repeat"))
+    el.disabled = X.active;
+  if (X.active && Date.now() > editing)
+    document.querySelectorAll(".x-axis").forEach(c => c.checked = X.queue.includes(c.value));
+  const c = xCfg();
+  $("x-hz").textContent = "Phát góc đặt " + xHz(c) + " Hz";
+  const warns = [];
+  if (c.f1 > 10) warns.push(h("div", {class: "alert"}, "f1 > 10 Hz có thể kích cộng hưởng khung / bộ điều khiển. Chỉ chạy sau khi các lượt 4 và 6 Hz đã ổn, máy không dao động."));
+  for (const p of X.config) if (p.name) warns.push(h("div", {class: p.block ? "alert" : "note"}, (p.block ? "Chặn kích thích – " : "Lưu ý – ") + p.name + ": " + p.msg));
+  $("x-warn").replaceChildren(...warns);
+  $("x-start").disabled = X.active || !L.connected;
+  $("x-stop").disabled = !X.active;
+  $("x-stop").textContent = !X.active ? "Dừng" : X.phase === "chirp" ? "Cắt chirp & trả quyền" : X.phase === "tra" ? "Ngừng phát ngay" : "Tắt";
+
+  fill($("x-body"), S.flight_chirps.slice().reverse().map(r => h("tr", {},
+    h("td", {}, h("b", {}, r.axis.toUpperCase()), r.bench ? h("div", {class: "mute"}, "thử mặt đất") : null),
+    h("td", {class: r.ket_qua === "hoan_tat" ? "ok" : "warn"}, r.ket_qua),
+    h("td", {class: "num"}, r.te_s + " / " + r.T + " s (tới " + r.f1 + " Hz)"),
+    h("td", {class: "num"}, r.nhip_phat && r.nhip_phat.hz_do ? r.nhip_phat.hz_do + " Hz (p99 " + r.nhip_phat.dt_ms_p99 + " ms)" : "–"),
+    h("td", {class: "mute"}, r.file))), "Chưa kích thích trong chuyến bay này.", 5);
+}
+
+// ------------------------------------------------------------ ket qua tuning
+function gateItems(r) {
+  return (r.gates_fail || []).map(g => typeof g === "string" ? h("li", {}, g)
+    : h("li", {class: g.bat_buoc ? "hard" : ""}, g.ten + ": " + g.info + (g.bat_buoc ? " (bắt buộc)" : "")));
+}
+function renderResults(canFC) {
+  const R = S.results, rows = [];
+  $("r-meta").textContent = R ? "— " + R.log + " · " + R.time + " · " + R.seconds + " s" : "";
+  if (R) for (const name of ["ROLL", "PITCH", "YAW"]) {
+    const r = R.axes[name]; if (!r) continue;
+    const ok = r.verdict === "de_xuat";
+    const verdict = h("td", {}, h("b", {class: ok && !r.canh_bao ? "ok" : r.verdict === "loi" ? "bad" : "warn"},
+      ok ? (r.canh_bao ? "ĐỀ XUẤT (có cảnh báo)" : "ĐỀ XUẤT") : r.verdict === "loi" ? "LỖI" : "KHÔNG ĐỀ XUẤT"));
+    if (ok && r.canh_bao) verdict.append(h("div", {class: "warn"}, "Một số cổng cảnh báo không đạt (danh sách dưới) — xem xét trước khi ghi."));
+    const gi = gateItems(r);
+    if (gi.length) verdict.append(h("ul", {class: "gates"}, ...gi));
+    if (r.tan_so && r.tan_so.dai_Hz) verdict.append(h("div", {class: "mute"}, "Dải kích thích " + r.tan_so.dai_Hz.map(x => x.toFixed(1)).join("–") +
+      " Hz · coherence " + (+r.tan_so.coh_dai).toFixed(2) + (r.tan_so["p[b,c,tau_m,tau_d]"] ? " · b = " + Math.round(r.tan_so["p[b,c,tau_m,tau_d]"][0]) : "")));
+    if (ok && r.ms) verdict.append(h("div", {class: "mute"}, "Ms = " + r.ms.toFixed(2)));
+    if (r.k_rate && Math.abs(r.k_rate - 1) > 1e-6) verdict.append(h("div", {class: "mute"}, "K = " + (+r.k_rate).toFixed(3) + " (giữ nguyên)"));
+    const alerts = [];
+    if (r.cham_mep && r.cham_mep.length) alerts.push("Gains chạm mép vùng tìm kiếm (" + r.cham_mep.join(", ") +
+      "): bộ tối ưu bị đẩy tới giới hạn, thường do mô hình sai — không nên ghi.");
+    if (r.mo_hinh_yeu && r.mo_hinh_yeu.length) alerts.push("Mô hình kém tin cậy: " + r.mo_hinh_yeu.join("; ") + ".");
+    for (const a of alerts) verdict.append(h("div", {class: "alert"}, a));
+    const shown = r.gains || r.gains_toi_uu;
+    const gcell = h("td", {class: "num"}, shown ? h("span", {class: r.gains ? "" : "mute"}, g3(shown)) : "–");
+    if (!r.gains && r.gains_toi_uu) gcell.append(h("div", {class: "mute"}, "(kết quả tối ưu, không đề xuất)"));
+    if (r.ti_le) gcell.append(h("div", {class: r.cham_mep && r.cham_mep.length ? "bad" : "mute"}, r.ti_le.map(x => x === null ? "?" : "×" + x.toFixed(2)).join("  ·  ")));
+    let btn = null;
+    if (ok && r.da_ghi) btn = h("span", {class: "ok"}, "Đã ghi");
+    else if (ok) btn = h("button", {class: r.canh_bao || alerts.length ? "" : "primary", disabled: !canFC, onclick: () => {
+      if (confirm("Ghi gains " + name + " vào PX4?\n\nMới:  " + g3(r.gains) + "\nCũ:   " + g3(r.baseline) +
+                  (alerts.length ? "\n\nCẢNH BÁO NGHIÊM TRỌNG:\n- " + alerts.join("\n- ") : "") +
+                  (r.canh_bao ? "\n\nCẢNH BÁO: một số cổng cảnh báo không đạt (xem danh sách phía trên)." : "") +
+                  "\n\nGains cũ được lưu để hoàn nguyên. Hãy bay thử thận trọng sau khi ghi.")) act({action: "apply", axis: name});
+    }}, "Ghi vào PX4");
+    rows.push(h("tr", {}, h("td", {}, h("b", {}, name)), verdict, h("td", {class: "num"}, g3(r.baseline)),
+      gcell, h("td", {class: "num"}, g3(S.fc_gains && S.fc_gains[name])), h("td", {}, btn)));
+  } else if (S.fc_gains) for (const name of AX) {
+    rows.push(h("tr", {}, h("td", {}, h("b", {}, name)), h("td", {class: "mute"}, "chưa tính"), h("td", {}, "–"), h("td", {}, "–"),
+      h("td", {class: "num"}, g3(S.fc_gains[name])), h("td", {})));
+  }
+  fill($("r-body"), rows, "Chưa có kết quả.", 6);
+}
+
+function renderParams(canFC) {
+  const R = S.results, fromLog = {};
+  if (R) for (const r of Object.values(R.axes)) Object.assign(fromLog, r.tham_so_px4 || {});
+  const cfgNote = {};
+  for (const p of S.exciter.config) if (p.name) cfgNote[p.name] = p;
+  const pnames = ["IMU_GYRO_CUTOFF", "IMU_DGYRO_CUTOFF", "MC_ROLLRATE_K", "MC_PITCHRATE_K",
+                  "MAV_FWDEXTSP", "COM_OF_LOSS_T", "COM_OBL_RC_ACT", "SDLOG_PROFILE", "BAT1_N_CELLS"];
+  const pv = v => v === null || v === undefined ? "–" : (+v).toFixed(v % 1 ? 3 : 0);
+  $("b-refgains").disabled = !canFC;
+  fill($("p-body"), (S.fc_params || Object.keys(fromLog).length) ? pnames.map(n => {
+    const fc = S.fc_params ? S.fc_params[n] : undefined, lg = fromLog[n];
+    const diff = n.startsWith("IMU_") && fc !== null && fc !== undefined && lg !== null && lg !== undefined && Math.abs(fc - lg) > 1e-6;
+    let note = null;
+    if (cfgNote[n]) note = h("div", {class: cfgNote[n].block ? "bad" : "warn"}, cfgNote[n].msg);
+    else if (diff) note = h("div", {class: "bad"}, "khác log: kết quả tính không ứng với cấu hình hiện tại");
+    else if (n.endsWith("_K") && [fc, lg].some(v => v !== null && v !== undefined && Math.abs(v - 1) > 1e-6))
+      note = h("div", {class: "mute"}, "K ≠ 1: PX4 nhân K vào P/I/D; đã tính trong mô phỏng");
+    return h("tr", {}, h("td", {}, n, note), h("td", {class: "num"}, pv(fc)), h("td", {class: "num"}, pv(lg)));
+  }) : [], "Chưa đọc.", 3);
+}
+
+// ------------------------------------------------------------ toan trang
 function render() {
-  const L = S.link, busy = !!S.job, canFC = L.connected && !L.armed && !busy;
+  const L = S.link, X = S.exciter, busy = !!S.job, canFC = L.connected && !L.armed && !busy && !X.active;
   chip($("c-link"), L.connected ? "PX4: đã kết nối" : "PX4: chưa kết nối", L.connected ? "ok" : "bad");
   chip($("c-arm"), L.armed ? "ĐANG ARM" : "Disarm", L.armed ? "warn" : "");
-  chip($("c-mode"), "Chế độ: " + (L.connected ? L.mode : "–"));
+  chip($("c-mode"), "Chế độ: " + (L.connected ? L.mode : "–"), L.mode === "OFFBOARD" ? "bad" : "");
   chip($("c-batt"), "Pin: " + (L.voltage ? L.voltage.toFixed(1) + " V" : "–") + (L.battery_pct !== null && L.battery_pct !== undefined ? " (" + L.battery_pct + "%)" : ""));
   $("phase").textContent = S.phase_text;
   $("flight").textContent = S.flight_s !== null ? "Đã bay " + S.flight_s + " s"
@@ -196,7 +377,7 @@ function render() {
   $("b-fetch").disabled = !canFC; $("b-reflogs").disabled = !canFC;
   $("b-cancel").disabled = !(S.job === "tai_log" || S.job === "dang_tinh");
   if (Date.now() > editing) {
-    $("o-auto").checked = S.auto; $("o-acro").checked = S.acro;
+    $("o-auto").checked = S.auto;
     document.querySelectorAll(".o-axis").forEach(c => c.checked = S.axes.includes(+c.value));
   }
   $("t-roll").textContent = f1(L.roll, "°"); $("t-pitch").textContent = f1(L.pitch, "°"); $("t-yaw").textContent = f1(L.yaw, "°");
@@ -205,58 +386,11 @@ function render() {
   $("t-gps").textContent = L.gps_fix === null ? "–" : "fix " + L.gps_fix + (L.gps_sats !== null ? " / " + L.gps_sats + " vt" : "");
   $("t-land").textContent = L.landed || "–";
   $("t-dev").textContent = L.device + " @ " + L.baud + (L.open_error ? " — lỗi: " + L.open_error : "") +
-    (L.is_px4 === false ? " — CẢNH BÁO: autopilot không phải PX4" : "") + (S.tune_script ? "" : " — KHÔNG tìm thấy pi_tune.py");
+    (L.is_px4 === false ? " — CẢNH BÁO: autopilot không phải PX4" : "") + (S.tune_script ? "" : " — KHÔNG tìm thấy tune/pi_tune.py");
 
-  // ket qua
-  const R = S.results, rows = [];
-  $("r-meta").textContent = R ? "— " + R.log + " · " + R.time + " · " + R.seconds + " s" : "";
-  if (R) for (const name of AX) {
-    const r = R.axes[name]; if (!r) continue;
-    const ok = r.verdict === "de_xuat";
-    const verdict = h("td", {}, h("b", {class: ok && !r.canh_bao ? "ok" : r.verdict === "loi" ? "bad" : "warn"},
-      ok ? (r.canh_bao ? "ĐỀ XUẤT (có cảnh báo)" : "ĐỀ XUẤT") : r.verdict === "loi" ? "LỖI" : "KHÔNG ĐỀ XUẤT"));
-    if (ok && r.canh_bao) verdict.append(h("div", {class: "warn"}, "Một số cổng chất lượng dữ liệu KHÔNG đạt (danh sách dưới) — chỉ tham khảo, bạn tự xem xét trước khi ghi."));
-    if (r.gates_fail.length) verdict.append(h("ul", {class: "gates"}, ...r.gates_fail.map(g => h("li", {}, g))));
-    if (ok && r.ms) verdict.append(h("div", {class: "mute"}, "Ms = " + r.ms.toFixed(2)));
-    const alerts = [];
-    if (r.cham_mep && r.cham_mep.length) alerts.push("Gains chạm mép vùng tìm kiếm (" + r.cham_mep.join(", ") +
-      "): bộ tối ưu bị đẩy tới giới hạn, thường do mô hình sai — không nên ghi.");
-    if (r.mo_hinh_yeu && r.mo_hinh_yeu.length) alerts.push("Mô hình không đáng tin: " + r.mo_hinh_yeu.join("; ") +
-      ". Bay lại, đánh cần dứt khoát hơn trên trục này.");
-    for (const a of alerts) verdict.append(h("div", {class: "alert"}, a));
-    const shown = r.gains || r.gains_toi_uu;
-    const gcell = h("td", {class: "num"}, shown ? h("span", {class: r.gains ? "" : "mute"}, g3(shown)) : "–");
-    if (!r.gains && r.gains_toi_uu) gcell.append(h("div", {class: "mute"}, "(kết quả tối ưu, không đề xuất)"));
-    if (r.ti_le) gcell.append(h("div", {class: r.cham_mep && r.cham_mep.length ? "bad" : "mute"}, r.ti_le.map(x => x === null ? "?" : "×" + x.toFixed(2)).join("  ·  ")));
-    let btn = null;
-    if (ok && r.da_ghi) btn = h("span", {class: "ok"}, "Đã ghi");
-    else if (ok) btn = h("button", {class: r.canh_bao || alerts.length ? "" : "primary", disabled: !canFC, onclick: () => {
-      if (confirm("Ghi gains " + name + " vào PX4?\n\nMới:  " + g3(r.gains) + "\nCũ:   " + g3(r.baseline) +
-                  (alerts.length ? "\n\nCẢNH BÁO NGHIÊM TRỌNG:\n- " + alerts.join("\n- ") : "") +
-                  (r.canh_bao ? "\n\nCẢNH BÁO: một số cổng chất lượng dữ liệu không đạt (xem danh sách phía trên). Đề xuất này chỉ tham khảo." : "") +
-                  "\n\nGains cũ được lưu để hoàn nguyên. Hãy bay thử thận trọng sau khi ghi.")) act({action: "apply", axis: name});
-    }}, "Ghi vào PX4");
-    rows.push(h("tr", {}, h("td", {}, h("b", {}, name)), verdict, h("td", {class: "num"}, g3(r.baseline)),
-      gcell, h("td", {class: "num"}, g3(S.fc_gains && S.fc_gains[name])), h("td", {}, btn)));
-  } else if (S.fc_gains) for (const name of AX) {
-    rows.push(h("tr", {}, h("td", {}, h("b", {}, name)), h("td", {class: "mute"}, "chưa tính"), h("td", {}, "–"), h("td", {}, "–"),
-      h("td", {class: "num"}, g3(S.fc_gains[name])), h("td", {})));
-  }
-  fill($("r-body"), rows, "Chưa có kết quả.");
-
-  const fromLog = {};
-  if (R) for (const r of Object.values(R.axes)) Object.assign(fromLog, r.tham_so_px4 || {});
-  const pnames = ["IMU_GYRO_CUTOFF", "IMU_DGYRO_CUTOFF", "MC_ROLLRATE_K", "MC_PITCHRATE_K", "MC_YAWRATE_K"];
-  const pv = v => v === null || v === undefined ? "–" : (+v).toFixed(v % 1 ? 3 : 0);
-  $("b-refgains").disabled = !canFC;
-  fill($("p-body"), (S.fc_params || Object.keys(fromLog).length) ? pnames.map(n => {
-    const fc = S.fc_params ? S.fc_params[n] : undefined, lg = fromLog[n];
-    const badK = n.endsWith("_K") && [fc, lg].some(v => v !== null && v !== undefined && Math.abs(v - 1) > 1e-6);
-    const diff = fc !== null && fc !== undefined && lg !== null && lg !== undefined && Math.abs(fc - lg) > 1e-6;
-    const note = badK ? "K ≠ 1: PX4 nhân thêm hệ số này vào P/I/D" : diff ? "khác log: kết quả tính không ứng với cấu hình hiện tại" : null;
-    return h("tr", {}, h("td", {}, n, note ? h("div", {class: "bad"}, note) : null),
-      h("td", {class: "num"}, pv(fc)), h("td", {class: "num"}, pv(lg)));
-  }) : [], "Chưa đọc.");
+  renderExciter(X, L);
+  renderResults(canFC);
+  renderParams(canFC);
 
   fill($("bk-body"), S.backups.map(b => h("tr", {},
     h("td", {}, h("b", {}, b.axis), h("div", {class: "mute"}, b.time)),
@@ -289,16 +423,38 @@ async function poll() {
     const r = await fetch("/api/state", {cache: "no-store"});
     const s = await r.json();
     if (S && s.events.length && s.events[s.events.length - 1].n < lastEvent) { lastEvent = 0; $("events").textContent = ""; }   // Pi vua khoi dong lai
-    S = s; $("c-web").style.display = "none"; render();
+    const first = !S;
+    S = s; $("c-web").style.display = "none";
+    if (first) {
+      $("x-preset").replaceChildren(...Object.entries(S.exciter.presets).map(([k, p]) => h("option", {value: k}, p.ten)),
+                                    h("option", {value: "tuy_chinh"}, "Tuỳ chỉnh"));
+    }
+    render();
   } catch (e) { $("c-web").style.display = ""; }
 }
 function sendOptions() {
   editing = Date.now() + 2500;
   const axes = [...document.querySelectorAll(".o-axis")].filter(c => c.checked).map(c => +c.value);
-  act({action: "set_options", auto: $("o-auto").checked, acro: $("o-acro").checked, axes});
+  act({action: "set_options", auto: $("o-auto").checked, axes});
 }
-$("o-auto").onchange = $("o-acro").onchange = sendOptions;
+$("o-auto").onchange = sendOptions;
 document.querySelectorAll(".o-axis").forEach(c => c.onchange = sendOptions);
+$("x-preset").onchange = () => {
+  const p = S.exciter.presets[$("x-preset").value];
+  if (p) { for (const k of XK) $("x-" + k).value = p[k]; }
+  xDirty = true; render();
+};
+for (const k of XK) $("x-" + k).oninput = () => { xDirty = true; xMatchPreset(); render(); };
+$("x-bench").onchange = () => { xDirty = true; render(); };
+document.querySelectorAll(".x-axis").forEach(c => c.onchange = () => { editing = Date.now() + 2500; });
+$("x-start").onclick = async () => {
+  const axes = [...document.querySelectorAll(".x-axis")].filter(c => c.checked).map(c => c.value), c = xCfg();
+  if (!axes.length) return toast("Chọn ít nhất một trục");
+  if (c.bench && !confirm("Thử trên mặt đất: máy arm dưới đất và Pi sẽ điều khiển khi gạt Offboard.\n\nĐÃ THÁO HẾT CÁNH QUẠT?")) return;
+  if (!c.bench && c.f1 > 10 && !confirm("Kích thích tới " + c.f1 + " Hz (trên 10 Hz) có thể gây cộng hưởng. Các lượt 4 và 6 Hz đã ổn?")) return;
+  if (await act({action: "excite_start", axes, cfg: c})) xDirty = false;
+};
+$("x-stop").onclick = () => act({action: "excite_stop"});
 $("b-fetch").onclick = () => act({action: "fetch_and_tune"});
 $("b-cancel").onclick = () => act({action: "cancel"});
 $("b-reflogs").onclick = () => act({action: "refresh_logs"});

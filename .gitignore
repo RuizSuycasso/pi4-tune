@@ -1,6 +1,7 @@
-# du lieu sinh ra khi chay (log bay, ket qua, sao luu gains) - khong dua len git
+# du lieu sinh ra khi chay (log bay, ket qua, sao luu gains, log chirp) - khong dua len git
 pymavlink_raspi/data/
 out/
+results/
 __pycache__/
 *.pyc
 *.part

@@ -1,15 +1,15 @@
 """
 Pipeline chon gains PID vong rate (1 truc) cho PX4: ARX + RBF phan du (hybrid) + Bayesian Optimization co rang buoc.
 
-Chay thu voi du lieu gia lap:   python src/px4_hybrid_bo_tune.py
-Chay voi log that:              python src/px4_hybrid_bo_tune.py --ulog data/raw_logs/<file>.ulg --axis 0
+Chay thu voi du lieu gia lap:   python tune/px4_hybrid_bo_tune.py
+Chay voi log that:              python tune/px4_hybrid_bo_tune.py --ulog <file>.ulg --axis 0
                                 (--axis 0/1/2 = roll/pitch/yaw; --baseline P I D de dat gains hien tai)
+Duong chinh cua tram la pi_tune.py --offboard (log kich thich chirp), goi run() voi mo hinh tan so (prefit).
 
-Nguyen tac an toan: script CHI DE XUAT gains, khong bao gio tu ap. Mac dinh (che do "canh_bao"): CHI co
-"du_dai>=30s" la dieu kien bat buoc (duoi 30s thi khong tinh); cac cong khac (tan so log, kich thich,
-chat luong rollout, Ms, tinh hop ly vat ly cua mo hinh...) CHI la canh bao kem theo ket qua -- nguoi
-xem (phi cong) tu quyet dinh co dung de xuat khong. Dung --strict (hoac run(..., strict=True)) de quay
-lai kieu cu: phai dat HET cac cong moi in 'DE XUAT'.
+Nguyen tac an toan: script CHI DE XUAT gains, khong bao gio tu ap. Cong nao la BAT BUOC do tham so
+hard_gates cua run() quyet dinh (mac dinh chi "du_dai>=30s"; pi_tune.py --offboard them cac cong nhan dang
+tan so va tinh hop ly cua mo hinh); cac cong con lai chi la canh bao kem theo ket qua.
+Dung --strict (hoac run(..., strict=True)) de bat buoc HET cac cong.
 
 Phu thuoc: numpy scipy scikit-learn, pyulog (chi khi doc ULog)
 """
@@ -26,10 +26,9 @@ from sklearn.gaussian_process import GaussianProcessRegressor
 from sklearn.gaussian_process.kernels import Matern, ConstantKernel, WhiteKernel
 
 warnings.filterwarnings("ignore")
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-DT_MAX_TUNE = 0.010      # log cham hon 100 Hz thi khong du de nhan dang/mo phong vong rate (xem analysis_report.md)
-HARD_GATES = ("du_dai>=30s",)   # cong BAT BUOC duy nhat trong che do mac dinh "canh_bao"; cac cong khac trong data_gates()/run() chi la canh bao (xem module docstring)
+DT_MAX_TUNE = 0.010      # log cham hon 100 Hz thi khong du de nhan dang/mo phong vong rate
+HARD_GATES = ("du_dai>=30s",)   # cong BAT BUOC mac dinh cua run(); cac cong khac la canh bao tru khi duoc them vao hard_gates
 MS_MAX = 2.0
 MS_TARGET = 1.8          # nguong Ms NOI BO khi toi uu (de co bien an toan); cong kiem tra cuoi van la MS_MAX
 ES_BUDGET = 400          # so lan danh gia cua ES: ~cung thoi gian chay voi BO 45 lan (moi lan danh gia ~1,7 ms, GP cua BO ~0,7 s)
@@ -91,7 +90,7 @@ def load_ulog(path, axis=0):
     seg = max(np.split(np.arange(len(tg)), cuts), key=len)
     tg, w = tg[seg], w[seg]
     irregular = float(np.mean(np.diff(tg) > 1.5 * dt0))
-    dt = 2.0 * dt0 if irregular > 0.2 else dt0          # nhu load_ulog_acro: ha mau, khong noi suy len tan so cao hon
+    dt = 2.0 * dt0 if irregular > 0.2 else dt0          # log rot mau xen ke: ha mau, khong noi suy len tan so cao hon
     tgrid = np.arange(tg[0], tg[-1], dt)
     w = np.interp(tgrid, tg, w)
     tg = tgrid
@@ -106,113 +105,6 @@ def load_ulog(path, axis=0):
             "dt_gyro": dt, "dt_torque": dtq, "rate_mismatch": abs(dtq - dt) / dt > 0.10}
     info["co_cong_cu"] = z is not None
     return dt, u, w, info, z
-
-
-AT_AXIS_STATE = (3, 6, 9)                               # autotune_attitude_control_status.state: ROLL=3, PITCH=6, YAW=9
-
-
-def load_ulog_autotune(path, axis=0, pad_s=0.0, hover_only=False):
-    """Log co Autotune da chay (topic autotune_attitude_control_status). Bien cong cu z = rate_sp[axis] (tin hieu kich thich ma Autotune CONG VAO toc do goc dat,
-    giu bac thang ZOH len luoi gyro). Moi lan chay Autotune chi ~5 s moi truc, nen NOI cac cua so state == ROLL/PITCH/YAW cua truc do tu nhieu lan chay
-    (log co the chua nhieu lan); khi phan tich phai dung seg_s <= do dai cua so (freq_id.analyse(..., seg_s=2.5)).
-    Tra (dt, u, w, info, z) nhu load_ulog; info['n_cua_so'] la so cua so duoc noi."""
-    from pyulog import ULog
-    ds = {d.name: d.data for d in ULog(path).data_list}
-    a = ds["autotune_attitude_control_status"]
-    ta, st = a["timestamp"] * 1e-6, a["state"]
-    on = np.where(st == AT_AXIS_STATE[axis])[0]
-    if len(on) == 0:
-        raise ValueError(f"log khong co state Autotune cua truc {axis}")
-    runs = np.split(on, np.where(np.diff(on) > 1)[0] + 1)
-    g, q = ds["vehicle_angular_velocity"], ds["vehicle_torque_setpoint"]
-    tg_all = g["timestamp"] * 1e-6
-    W, U, Z, lens = [], [], [], []
-    if hover_only:                                           # chi giu cua so khi dang Hold/Position o do cao > 1,8 m (loai RTL, ha canh, nam dat)
-        lp, vst = ds["vehicle_local_position"], ds["vehicle_status"]
-        tz, zz = lp["timestamp"] * 1e-6, -lp["z"]; tv, nav = vst["timestamp"] * 1e-6, vst["nav_state"]
-        okw = lambda t_: zz[min(np.searchsorted(tz, t_), len(tz) - 1)] > 1.8 and int(nav[min(np.searchsorted(tv, t_), len(tv) - 1)]) in (2, 4)
-        runs = [r for r in runs if okw(ta[r[0]]) and okw(ta[r[-1]])]
-    for r in runs:
-        t0, t1 = ta[r[0]] - pad_s, ta[r[-1]] + 0.1 + pad_s
-        m = (tg_all >= t0) & (tg_all <= t1)
-        if m.sum() < 100:
-            continue
-        tg = tg_all[m]
-        W.append(g[f"xyz[{axis}]"][m]); U.append(np.interp(tg, q["timestamp"] * 1e-6, q[f"xyz[{axis}]"]))
-        k = np.clip(np.searchsorted(ta, tg, side="right") - 1, 0, len(ta) - 1)
-        Z.append(a[f"rate_sp[{axis}]"][k]); lens.append(float(tg[-1] - tg[0]))
-    sw = np.array([x.std() for x in W])                                     # cong chat luong: bo cua so co bien do bat thuong (mat on dinh, cham dat...)
-    keep = sw <= 3.0 * np.median(sw)
-    W, U, Z, lens = [x for x, kp in zip(W, keep) if kp], [x for x, kp in zip(U, keep) if kp], [x for x, kp in zip(Z, keep) if kp], [x for x, kp in zip(lens, keep) if kp]
-    n_loai = int((~keep).sum())
-    dt = float(np.median(np.diff(tg_all[:2000])))
-    info = {"path": os.path.basename(path), "axis": axis, "duration_s": float(sum(lens)), "dt_gyro": dt, "nguon": "autotune rate_sp",
-            "co_cong_cu": True, "n_cua_so": len(lens), "n_cua_so_bi_loai": n_loai, "do_dai_cua_so_s": float(np.median(lens))}
-    return dt, np.concatenate(U), np.concatenate(W), info, np.concatenate(Z)
-
-
-ACRO_NAV_STATE = 10                                     # NAVIGATION_STATE_ACRO: setpoint rate = can phi cong, ngoai sinh
-
-
-def load_ulog_acro(path, axis=0, trim_s=5.0):
-    """Log KHONG co vehicle_torque_setpoint (SDLOG_PROFILE thieu): dung lai u bang cach chay lai PID rate cua PX4 voi
-    gains/loc doc tu tham so log, tren gyro da ghi (open-loop replay). Tra (dt, u, w, info, z, gains, cfg_kw); z = vehicle_rates_setpoint
-    (giu mau truoc, tren luoi gyro) lam bien cong cu: o ACRO no la can phi cong, ngoai sinh.
-    GIOI HAN: u chi gan dung (khong notch/FF that/mixer), khong kiem chung duoc vi log khong co torque setpoint."""
-    from pyulog import ULog
-    ul = ULog(path)
-    ds = {d.name: d.data for d in ul.data_list if d.multi_id == 0}
-    P = ul.initial_parameters
-    ax = ("ROLL", "PITCH", "YAW")[axis]
-    pre = f"MC_{ax}RATE_"
-    if abs(P.get(pre + "K", 1.0) - 1.0) > 1e-6:
-        print(f"CANH BAO: {pre}K={P[pre + 'K']} != 1, ham dung lai bo qua he so K")
-    gains = np.array([P[pre + "P"], P[pre + "I"], P[pre + "D"]], float)
-    gyro_fc, dgyro_fc = float(P.get("IMU_GYRO_CUTOFF", 30.0)), float(P.get("IMU_DGYRO_CUTOFF", 0.0))
-    int_lim = float(P.get(f"MC_{ax[0]}R_INT_LIM", 0.30))
-    k_ff = float(P.get(pre + "FF", 0.0))
-    g, sp, vs = ds["vehicle_angular_velocity"], ds["vehicle_rates_setpoint"], ds["vehicle_status"]
-    tg_all = g["timestamp"] * 1e-6
-    armed = vs["timestamp"][vs["arming_state"] == 2] * 1e-6
-    t0, t1 = max(tg_all[0], armed[0]) + trim_s, min(tg_all[-1], armed[-1]) - trim_s
-    m = (tg_all >= t0) & (tg_all <= t1)
-    tg, w = tg_all[m], g[f"xyz[{axis}]"][m]
-    d0 = np.diff(tg)
-    dt0 = float(np.median(d0))
-    cuts = np.where(d0 > 0.1)[0] + 1                    # chi tach o khe ho that (>0,1 s)
-    seg = max(np.split(np.arange(len(tg)), cuts), key=len)
-    tg, w = tg[seg], w[seg]
-    # log gyro co khoang mau xen ke 1x/2x dt (mat mau khi ghi): lay luoi deu o buoc thua nhat -> ha mau, khong noi suy len tan so cao hon
-    irregular = float(np.mean(np.diff(tg) > 1.5 * dt0))
-    dt = 2.0 * dt0 if irregular > 0.2 else dt0
-    tgrid = np.arange(tg[0], tg[-1], dt)
-    w = np.interp(tgrid, tg, w)
-    tg = tgrid
-    ts = sp["timestamp"] * 1e-6
-    v = sp[("roll", "pitch", "yaw")[axis]]
-    ok = np.isfinite(v)
-    ts, v = ts[ok], v[ok]
-    z = v[np.clip(np.searchsorted(ts, tg, side="right") - 1, 0, len(v) - 1)]     # giu mau truoc (zero-order hold)
-    acro_frac = float(np.mean(vs["nav_state"] == ACRO_NAV_STATE))
-    # replay PID: w trong log da qua LPF gyro (IMU_GYRO_CUTOFF) nen khong loc lai; D tren gia toc goc, loc DGYRO neu >0
-    ad = lpf_alpha(dt, dgyro_fc)
-    Kp, Ki, Kd = gains
-    u = np.zeros(len(w))
-    integ = acc = 0.0
-    for k in range(len(w)):
-        if k > 0:
-            acc += ad * ((w[k] - w[k - 1]) / dt - acc)
-        e = z[k] - w[k]
-        raw = Kp * e + integ - Kd * acc + k_ff * z[k]
-        hi, lo = raw > 1.0 and e > 0, raw < -1.0 and e < 0
-        if not (hi or lo):
-            integ = float(np.clip(integ + Ki * e * dt, -int_lim, int_lim))
-        u[k] = np.clip(Kp * e + integ - Kd * acc + k_ff * z[k], -1.0, 1.0)
-    info = {"path": os.path.basename(path), "axis": axis, "duration_s": float(tg[-1] - tg[0]), "dt_gyro": dt,
-            "dt_torque": dt, "rate_mismatch": False, "co_cong_cu": True, "u_dung_lai": True,
-            "acro_frac": acro_frac, "gyro_irregular_frac": irregular, "sp_dt_ms": float(np.median(np.diff(ts)) * 1e3),
-            "u_sat_frac": float(np.mean(np.abs(u) >= 1.0))}
-    return dt, u, w, info, z, gains, {"gyro_cutoff": gyro_fc, "dgyro_cutoff": dgyro_fc, "int_limit": int_lim, "k_ff": k_ff}
 
 
 def estimate_noise(w):
@@ -516,7 +408,7 @@ def data_gates(dt, u, w, info=None):
     return g
 
 
-def run(dt, u, w, baseline, label, n_iter=35, true_plant=False, extra_info=None, z=None, prefit=None, extra_gates=None, optimizer="es", es_budget=ES_BUDGET, ms_target=MS_TARGET, cfg_kw=None, lo_mult=(0.25, 0.25, 0.25), ms_check=MS_MAX, grid="robust", cost_w=None, base_ms_gate=3.0, strict=False):
+def run(dt, u, w, baseline, label, n_iter=35, true_plant=False, extra_info=None, z=None, prefit=None, extra_gates=None, optimizer="es", es_budget=ES_BUDGET, ms_target=MS_TARGET, cfg_kw=None, lo_mult=(0.25, 0.25, 0.25), ms_check=MS_MAX, grid="robust", cost_w=None, base_ms_gate=3.0, strict=False, hard_gates=HARD_GATES):
     cfg = Cfg(dt=dt, sensor_noise=estimate_noise(w), **(cfg_kw or {}))
     gates = data_gates(dt, u, w, extra_info)
     tr, va, te = split3(len(w))
@@ -552,7 +444,7 @@ def run(dt, u, w, baseline, label, n_iter=35, true_plant=False, extra_info=None,
     model = hyb if keep_rbf else arx
     if z is not None:
         r2 = iv_strength(u[tr], w[tr], cfg.delay, z[tr])
-        gates["cong_cu_manh>=0.05"] = (bool(r2 >= 0.05), f"R2 giai doan 1={r2:.3f} (IV, bien cong cu=can phi cong)")
+        gates["cong_cu_manh>=0.05"] = (bool(r2 >= 0.05), f"R2 giai doan 1={r2:.3f} (IV, bien cong cu z)")
     skill = res["ARX+RBF" if keep_rbf else "ARX"]["rollout_test"][2]
     if prefit is None:
         gates["rollout_skill>=0.3"] = (bool(np.isfinite(skill) and skill >= 0.3), f"skill_test={skill:.2f}")
@@ -575,11 +467,11 @@ def run(dt, u, w, baseline, label, n_iter=35, true_plant=False, extra_info=None,
     ms0 = sensitivity_peak(model, base0, cfg)
     gates["khop_baseline_da_bay"] = (bool(ms0 <= base_ms_gate), f"Ms danh dinh cua baseline theo mo hinh={ms0:.1f} (baseline da bay on dinh)")
     ok_data = all(v[0] for v in gates.values())
-    ok_bat_buoc = all(gates[k][0] for k in HARD_GATES if k in gates)        # che do "canh_bao" (mac dinh): chi cong nay chan
+    ok_bat_buoc = all(gates[k][0] for k in hard_gates if k in gates)        # chi cac cong bat buoc moi chan viec toi uu
     for k, (ok, msg) in gates.items():
-        loai = "BAT BUOC" if (strict or k in HARD_GATES) else "canh bao"
+        loai = "BAT BUOC" if (strict or k in hard_gates) else "canh bao"
         print(f"  gate {k:20s} {'DAT ' if ok else 'KHONG'}  [{loai}]  {msg}")
-    report["gates"] = {k: {"ok": bool(v[0]), "info": v[1], "bat_buoc": bool(strict or k in HARD_GATES)} for k, v in gates.items()}
+    report["gates"] = {k: {"ok": bool(v[0]), "info": v[1], "bat_buoc": bool(strict or k in hard_gates)} for k, v in gates.items()}
     report["che_do_cong"] = "strict" if strict else "canh_bao"
     report["canh_bao_chat_luong_du_lieu"] = (not ok_data)
     ok_can_de_tiep_tuc = ok_data if strict else ok_bat_buoc
@@ -587,12 +479,12 @@ def run(dt, u, w, baseline, label, n_iter=35, true_plant=False, extra_info=None,
         if strict:
             print("  => KHONG DE XUAT GAINS: du lieu chua dat het cong (che do --strict).")
         else:
-            print(f"  => KHONG DE XUAT GAINS: chua dat dieu kien bat buoc {HARD_GATES}.")
+            print(f"  => KHONG DE XUAT GAINS: cong bat buoc khong dat: {[k for k in hard_gates if k in gates and not gates[k][0]]}.")
         report["verdict"] = "khong_de_xuat"
         return report
     if not ok_data:
         print("  CANH BAO: mot so cong chat luong du lieu KHONG dat (xem report['gates'], cot 'bat_buoc': false)."
-              " Ket qua ben duoi CHI THAM KHAO -- phi cong xem va tu quyet dinh co dung de xuat nay khong.")
+              " Ket qua ben duoi CHI THAM KHAO -- nguoi dung xem va tu quyet dinh co dung de xuat nay khong.")
 
     step = model_step_fn(model)
     base = np.asarray(baseline, float)
@@ -640,8 +532,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--ulog")
     ap.add_argument("--axis", type=int, default=0)
-    ap.add_argument("--baseline", type=float, nargs=3, default=None, metavar=("P", "I", "D"), help="mac dinh 0.15 0.20 0.003; voi --acro lay tu tham so log")
-    ap.add_argument("--acro", action="store_true", help="log khong co vehicle_torque_setpoint (ACRO): dung lai u bang replay PID, z = rates_setpoint")
+    ap.add_argument("--baseline", type=float, nargs=3, default=None, metavar=("P", "I", "D"), help="mac dinh 0.15 0.20 0.003")
     ap.add_argument("--dt", type=float, default=0.004, help="chi cho du lieu gia lap")
     ap.add_argument("--iters", type=int, default=35, help="chi cho BO: ngan sach = iters + 10 lan danh gia")
     ap.add_argument("--es-budget", type=int, default=ES_BUDGET, help="chi cho ES: so lan danh gia ham chi phi")
@@ -650,25 +541,18 @@ if __name__ == "__main__":
     ap.add_argument("--strict", action="store_true", help="che do cu: phai dat HET cong moi de xuat (mac dinh chi 'du_dai>=30s' la bat buoc, cong khac chi canh bao)")
     a = ap.parse_args()
     if a.ulog:
-        cfg_kw = None
-        if a.acro:
-            dt, u, w, info, z, g_log, cfg_kw = load_ulog_acro(a.ulog, a.axis)
-            baseline = a.baseline or g_log.tolist()
-            print(f"  [acro] u dung lai: gains log={g_log.tolist()} {cfg_kw}; ACRO {info['acro_frac']:.0%} so ban tin status; u bao hoa {info['u_sat_frac']:.1%}")
-        else:
-            dt, u, w, info, z = load_ulog(a.ulog, a.axis)
-            baseline = a.baseline or [0.15, 0.20, 0.003]
+        dt, u, w, info, z = load_ulog(a.ulog, a.axis)
+        baseline = a.baseline or [0.15, 0.20, 0.003]
         if a.no_iv:
             z = None
-        rep = run(dt, u, w, baseline, f"{info['path']} axis{a.axis}", a.iters, False, info, z, optimizer=a.optimizer, es_budget=a.es_budget, cfg_kw=cfg_kw, strict=a.strict)
-        rep["u_dung_lai"] = bool(info.get("u_dung_lai", False))
+        rep = run(dt, u, w, baseline, f"{info['path']} axis{a.axis}", a.iters, False, info, z, optimizer=a.optimizer, es_budget=a.es_budget, strict=a.strict)
         tag = os.path.splitext(info["path"])[0] + f"_axis{a.axis}"
     else:
         dt, u, w = synthetic_log(a.dt)
         rep = run(dt, u, w, a.baseline or [0.15, 0.20, 0.003], "synthetic", a.iters, True, optimizer=a.optimizer, es_budget=a.es_budget, strict=a.strict)
         tag = "synthetic"
-    os.makedirs(os.path.join(ROOT, "results"), exist_ok=True)
-    out = os.path.join(ROOT, "results", f"tune_{tag}.json")
+    os.makedirs("results", exist_ok=True)
+    out = os.path.join("results", f"tune_{tag}.json")
     with open(out, "w") as fh:
         json.dump(rep, fh, indent=1, default=float)
     print("Ghi:", out)
