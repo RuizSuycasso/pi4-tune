@@ -30,12 +30,12 @@ def read_all(link):
     return {AXES[ax]: read_axis(link, ax) for ax in range(3)}
 
 
-EXTRA_PARAMS = (("IMU_GYRO_CUTOFF", "IMU_DGYRO_CUTOFF", "MC_ROLLRATE_K", "MC_PITCHRATE_K")       # vong rate: bo toi uu khong chinh
-                + ("MAV_FWDEXTSP", "COM_OF_LOSS_T", "COM_OBL_RC_ACT", "SDLOG_PROFILE", "BAT1_N_CELLS"))   # cau hinh cho kich thich Offboard
+EXTRA_PARAMS = ("IMU_GYRO_CUTOFF", "IMU_DGYRO_CUTOFF", "MC_ROLLRATE_K", "MC_PITCHRATE_K",    # vong rate: bo toi uu khong chinh
+                "SDLOG_PROFILE")                                                           # log phai co torque setpoint toc do cao
 
 
 def read_extra(link):
-    """Tham so khong ghi nhung can xem: bo loc gyro, he so K, cau hinh Offboard / ghi log / pin. Thieu tham so -> None."""
+    """Tham so khong ghi nhung can xem: bo loc gyro, he so K, cau hinh ghi log. Thieu tham so -> None."""
     out = {}
     for n in EXTRA_PARAMS:
         try:

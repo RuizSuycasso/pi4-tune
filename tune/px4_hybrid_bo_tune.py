@@ -4,12 +4,11 @@ Pipeline chon gains PID vong rate (1 truc) cho PX4: ARX + RBF phan du (hybrid) +
 Chay thu voi du lieu gia lap:   python tune/px4_hybrid_bo_tune.py
 Chay voi log that:              python tune/px4_hybrid_bo_tune.py --ulog <file>.ulg --axis 0
                                 (--axis 0/1/2 = roll/pitch/yaw; --baseline P I D de dat gains hien tai)
-Duong chinh cua tram la pi_tune.py --offboard (log kich thich chirp), goi run() voi mo hinh tan so (prefit).
+Tram goi qua pi_tune.py (log bay tay, phi cong tu danh can kich thich; bien cong cu = can dieu khien).
 
-Nguyen tac an toan: script CHI DE XUAT gains, khong bao gio tu ap. Cong nao la BAT BUOC do tham so
-hard_gates cua run() quyet dinh (mac dinh chi "du_dai>=30s"; pi_tune.py --offboard them cac cong nhan dang
-tan so va tinh hop ly cua mo hinh); cac cong con lai chi la canh bao kem theo ket qua.
-Dung --strict (hoac run(..., strict=True)) de bat buoc HET cac cong.
+Nguyen tac: script CHI DE XUAT gains, khong bao gio tu ap. Mac dinh KHONG co cong bat buoc: moi cong chat luong du lieu
+va ca truong hop toi uu cai thien it / Ms vuot nguong chi la CANH BAO kem theo, run() luon tra ve gains tot nhat tim duoc.
+Dung --strict (hoac run(..., strict=True)) de bat buoc HET cac cong va dieu kien toi uu.
 
 Phu thuoc: numpy scipy scikit-learn, pyulog (chi khi doc ULog)
 """
@@ -28,7 +27,7 @@ from sklearn.gaussian_process.kernels import Matern, ConstantKernel, WhiteKernel
 warnings.filterwarnings("ignore")
 
 DT_MAX_TUNE = 0.010      # log cham hon 100 Hz thi khong du de nhan dang/mo phong vong rate
-HARD_GATES = ("du_dai>=30s",)   # cong BAT BUOC mac dinh cua run(); cac cong khac la canh bao tru khi duoc them vao hard_gates
+HARD_GATES = ()   # mac dinh KHONG co cong bat buoc: moi cong chi la canh bao, run() luon dua de xuat (tru --strict / hard_gates)
 MS_MAX = 2.0
 MS_TARGET = 1.8          # nguong Ms NOI BO khi toi uu (de co bien an toan); cong kiem tra cuoi van la MS_MAX
 ES_BUDGET = 400          # so lan danh gia cua ES: ~cung thoi gian chay voi BO 45 lan (moi lan danh gia ~1,7 ms, GP cua BO ~0,7 s)
@@ -515,16 +514,25 @@ def run(dt, u, w, baseline, label, n_iter=35, true_plant=False, extra_info=None,
         rows[nm] = row
         print(f"  {(optimizer.upper() if nm == 'BO' else nm):8s} gains={np.round(g, 4)} Ms_manh={ms:.2f} cost_model={row['cost_model']:.3f} "
               f"cost_xau_nhat={row['cost_xau_nhat']:.3f}" + (f" cost_plant_that={row['cost_plant_that']:.3f} overshoot={row['overshoot_%']:.1f}%" if true_plant else ""))
-    better = rows["BO"]["cost_xau_nhat"] < 0.95 * rows["baseline"]["cost_xau_nhat"]
+    c0, c1 = rows["baseline"]["cost_xau_nhat"], rows["BO"]["cost_xau_nhat"]
+    better = c1 < 0.95 * c0
     feasible = rows["BO"]["Ms_manh"] <= ms_check + 1e-9
     report["ket_qua"] = rows
-    if better and feasible:
-        report["verdict"] = "de_xuat"
-        print(f"  => DE XUAT (chua bay): gains {np.round(g_opt, 4)}. Bat buoc: SITL + bay thu co the hoan nguyen gains ve baseline." +
-              (" CANH BAO: mot so cong chat luong du lieu KHONG dat, xem report['gates'] truoc khi tin dung de xuat nay." if not ok_data else ""))
-    else:
+    canh_bao_tu = []
+    if not better:
+        canh_bao_tu.append(f"cai thien chi phi xau nhat chi {(1 - c1 / c0) * 100:.1f}% (< 5%)" if np.isfinite(c0) and c0 > 0
+                           else "khong so sanh duoc chi phi voi baseline")
+    if not feasible:
+        canh_bao_tu.append(f"Ms manh={rows['BO']['Ms_manh']:.2f} > {ms_check:.2f}: bien do ben thap")
+    report["canh_bao_toi_uu"] = canh_bao_tu
+    if strict and canh_bao_tu:
         report["verdict"] = "khong_de_xuat"
-        print(f"  => KHONG DE XUAT: Ms<={ms_check:.2f} {'dat' if feasible else 'khong dat'}; cai thien chi phi xau nhat >5% {'dat' if better else 'khong dat'}.")
+        print(f"  => KHONG DE XUAT (--strict): {'; '.join(canh_bao_tu)}.")
+        return report
+    report["verdict"] = "de_xuat"                              # mac dinh: luon dua gains tot nhat tim duoc, kem canh bao
+    print(f"  => DE XUAT (chua bay): gains {np.round(g_opt, 4)}. Bay thu o do cao an toan, san sang hoan nguyen ve baseline." +
+          (f" CANH BAO toi uu: {'; '.join(canh_bao_tu)}." if canh_bao_tu else "") +
+          (" CANH BAO: mot so cong chat luong du lieu KHONG dat, xem report['gates']." if not ok_data else ""))
     return report
 
 
@@ -538,7 +546,7 @@ if __name__ == "__main__":
     ap.add_argument("--es-budget", type=int, default=ES_BUDGET, help="chi cho ES: so lan danh gia ham chi phi")
     ap.add_argument("--optimizer", choices=["es", "bo"], default="es", help="es = (1+4)-ES (mac dinh); bo = Bayesian Optimization")
     ap.add_argument("--no-iv", action="store_true", help="tat bien cong cu, dung OLS")
-    ap.add_argument("--strict", action="store_true", help="che do cu: phai dat HET cong moi de xuat (mac dinh chi 'du_dai>=30s' la bat buoc, cong khac chi canh bao)")
+    ap.add_argument("--strict", action="store_true", help="phai dat HET cong va dieu kien toi uu moi de xuat (mac dinh: moi cong chi canh bao, luon de xuat)")
     a = ap.parse_args()
     if a.ulog:
         dt, u, w, info, z = load_ulog(a.ulog, a.axis)

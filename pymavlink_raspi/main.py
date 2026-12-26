@@ -1,9 +1,8 @@
 """
-Tram tuning PID tren Raspberry Pi 4: ket noi PX4 qua UART, kich thich chirp qua Offboard khi phi cong gat cong tac,
-tu tai ULog sau khi ha canh, chay tune/pi_tune.py --offboard, va phuc vu giao dien web de theo doi / bat kich thich /
-xac nhan ghi gains tu mat dat qua WiFi.
+Tram tuning PID tren Raspberry Pi 4: ket noi PX4 qua UART, tu tai ULog sau khi ha canh, chay tune/pi_tune.py,
+va phuc vu giao dien web de theo doi / xac nhan ghi gains tu mat dat qua WiFi.
 
-Phi cong arm, cat canh, ha canh va tu gat sang Offboard; Pi chi phat goc dat (chirp) trong Offboard roi xin tro ve che do cu.
+Phi cong bay va tu danh can kich thich roll/pitch; Pi khong gui lenh dieu khien nao cho PX4.
 
 Vi du:
   python3 main.py                                  # /dev/serial0 @ 921600, web o cong 8080
@@ -103,10 +102,11 @@ def main():
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--data", default=os.path.join(HERE, "data"), help="noi luu log, ket qua, sao luu gains")
+    ap.add_argument("--min-flight", type=float, default=30.0, help="chuyen bay ngan hon so giay nay thi khong tu dong tai log")
     ap.add_argument("--tune-script", help="duong dan pi_tune.py (mac dinh: ../tune/pi_tune.py)")
     a = ap.parse_args()
 
-    station = Station(Link(a.device, a.baud), a.data, a.tune_script)
+    station = Station(Link(a.device, a.baud), a.data, a.tune_script, a.min_flight)
     station.start()
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(station))
     srv.daemon_threads = True

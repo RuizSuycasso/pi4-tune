@@ -1,4 +1,4 @@
-# Hướng dẫn: trạm tự động tuning PID trên Raspberry Pi 4 bằng kích thích Offboard
+# Hướng dẫn: trạm tự động tuning PID trên Raspberry Pi 4 (phi công kích thích)
 
 Mã nằm trên GitHub tại https://github.com/RuizSuycasso/pi4-tune. Tài liệu đi theo đúng thứ tự công việc:
 
@@ -8,7 +8,7 @@ Mã nằm trên GitHub tại https://github.com/RuizSuycasso/pi4-tune. Tài li�
 | B | Pi 4 | Chuẩn bị Pi, lấy mã, kiểm tra rồi cài thư viện |
 | C | Pi 4 + mạch bay | Bật UART, nối dây, cấu hình PX4, kiểm tra kết nối |
 | D | Pi 4 | Cho trạm tự chạy khi cấp nguồn, phát WiFi |
-| E | Bãi bay | **Bắt buộc trước chuyến bay kích thích đầu tiên** |
+| E | Bãi bay | **Nên làm trước chuyến bay lấy log đầu tiên** |
 | F | Bãi bay | Quy trình một buổi bay tuning |
 | G | Cả hai | Cập nhật mã, xử lý sự cố |
 
@@ -17,36 +17,31 @@ Quy ước: mỗi bước cài đặt đều có lệnh **kiểm tra trước**.
 ## Hệ thống làm gì
 
 ```
-Phi công: arm, cất cánh ở Position, lên độ cao an toàn ──► PX4 ──ghi uORB──► ULog trên thẻ SD
-          tự gạt công tắc sang Offboard                      ▲ │
-                                                 góc đặt chirp │ │ TELEM2 (UART, MAVLink)
-                                                             │ ▼
+Phi công: arm, cất cánh, Stabilized/Altitude, ──► PX4 ──ghi uORB──► ULog trên thẻ SD
+          đánh cần roll rồi pitch qua lại              │ TELEM2 (UART, MAVLink)
+                                                       ▼
                                    Raspberry Pi 4 (trên UAV)
-     chờ đủ điều kiện → phát chirp 1 trục → xin trở về Position → (trục tiếp theo)
-     → sau khi disarm: tải ULog → nhận dạng + tối ưu → chờ xác nhận → ghi gains
+     chỉ theo dõi khi bay → sau khi disarm: tải ULog → nhận dạng + tối ưu
+     → luôn có gains đề xuất (kèm cảnh báo) → chờ xác nhận → ghi gains
                                              │ WiFi do Pi phát
                                              ▼
                         Laptop / điện thoại: http://10.42.0.1:8080
 ```
 
-- **Phi công vẫn làm chủ chuyến bay.** Pi không bao giờ arm, cất cánh, hạ cánh hay tự vào Offboard. Phi công tự gạt sang Offboard khi giao diện báo *SẴN SÀNG*, và gạt về để lấy lại quyền bất cứ lúc nào.
-- Trong Offboard, Pi phát **góc đặt** (`SET_ATTITUDE_TARGET`): một sóng chirp biên độ nhỏ (mặc định 2°) quét tần số tăng dần trên roll **hoặc** pitch. Bộ điều khiển tư thế của PX4 vẫn giữ máy bay. Xong một trục, Pi xin PX4 trở về chế độ trước (Position). Mỗi lần gạt Offboard chỉ chạy một trục.
-- Góc đặt do Pi phát là tín hiệu ngoại sinh, nên dùng được làm biến công cụ để nhận dạng vòng rate từ dữ liệu vòng kín mà không bị lệch (`tune/freq_id.py`).
-- **Mất Pi hoặc Pi treo**: không còn setpoint, sau `COM_OF_LOSS_T` PX4 tự chuyển sang chế độ theo `COM_OBL_RC_ACT` (đặt Position). Mất WiFi không ảnh hưởng: Pi vẫn tự làm việc.
-- Tải log, đọc/ghi tham số chỉ chạy khi UAV **đã disarm**. Gains chỉ được ghi khi bạn bấm nút và xác nhận, từng trục một.
-- Offboard theo góc **không giữ vị trí**: trong lúc chirp máy có thể trôi theo gió. Cần bãi trống.
+- **Phi công bay và tự kích thích.** Pi không gửi lệnh điều khiển, không đổi chế độ bay, không arm/disarm.
+- Cần điều khiển của phi công (`manual_control_setpoint`) là tín hiệu từ ngoài vòng điều khiển, nên Pi dùng nó làm biến công cụ để nhận dạng vòng rate.
+- **Mọi cổng chất lượng chỉ là cảnh báo.** Trục nào tính được đều có gains đề xuất, kèm danh sách điểm không đạt. Chỉ khi log thiếu dữ liệu đến mức không tính được (ví dụ không có `vehicle_torque_setpoint`) thì trục đó báo LỖI.
+- Tải log, đọc/ghi tham số chỉ chạy khi UAV **đã disarm**. Gains chỉ được ghi khi bạn bấm nút và xác nhận, từng trục một. Đề xuất có cảnh báo phải xác nhận hai lần.
 
 | File | Vai trò |
 |---|---|
 | [pymavlink_raspi/connection.py](pymavlink_raspi/connection.py) | Kết nối MAVLink qua UART, telemetry, đọc/ghi tham số |
-| [pymavlink_raspi/excite.py](pymavlink_raspi/excite.py) | Kích thích chirp qua Offboard: điều kiện sẵn sàng, phát góc đặt, điều kiện cắt, xin trở về |
 | [pymavlink_raspi/log_download.py](pymavlink_raspi/log_download.py) | Liệt kê và tải ULog từ thẻ SD của PX4 |
 | [pymavlink_raspi/tuner.py](pymavlink_raspi/tuner.py) | Gọi `tune/pi_tune.py` và đọc kết quả |
 | [pymavlink_raspi/gains.py](pymavlink_raspi/gains.py) | Kiểm tra, sao lưu, ghi và hoàn nguyên `MC_*RATE_P/I/D` |
-| [pymavlink_raspi/station.py](pymavlink_raspi/station.py) | Điều phối: kích thích → tải log → tính → chờ xác nhận |
+| [pymavlink_raspi/station.py](pymavlink_raspi/station.py) | Điều phối: disarm → tải log → tính → chờ xác nhận |
 | [pymavlink_raspi/main.py](pymavlink_raspi/main.py), [web/index.html](pymavlink_raspi/web/index.html) | Máy chủ web và giao diện |
 | [tune/pi_tune.py](tune/pi_tune.py) | Nhận dạng + đề xuất gains từ ULog (chạy được bằng tay) |
-| [tune/freq_id.py](tune/freq_id.py) | Nhận dạng miền tần số với biến công cụ là góc đặt |
 | [tune/px4_hybrid_bo_tune.py](tune/px4_hybrid_bo_tune.py) | Mô hình, mô phỏng vòng rate kiểu PX4, tối ưu ES có ràng buộc Ms |
 
 ---
@@ -112,23 +107,23 @@ Chỉ khi báo `command not found`: `sudo apt update && sudo apt install -y git`
 Kiểm tra đã clone trước đây chưa:
 
 ```bash
-ls -d ~/uav_pi4
+ls -d ~/pi4-tune
 ```
 
 - In ra đường dẫn (đã clone theo bản hướng dẫn cũ): **không clone lại**, làm theo mục *Cập nhật mã* ở phần G.
 - In ra `No such file or directory`: clone mới
 
   ```bash
-  git clone https://github.com/RuizSuycasso/pi4-tune.git ~/uav_pi4
+  git clone https://github.com/RuizSuycasso/pi4-tune.git ~/pi4-tune
   ```
 
 Kiểm tra đủ file:
 
 ```bash
-ls ~/uav_pi4/pymavlink_raspi/main.py ~/uav_pi4/pymavlink_raspi/excite.py ~/uav_pi4/tune/pi_tune.py ~/uav_pi4/tune/freq_id.py ~/uav_pi4/tune/px4_hybrid_bo_tune.py
+ls ~/pi4-tune/pymavlink_raspi/main.py ~/pi4-tune/tune/pi_tune.py ~/pi4-tune/tune/px4_hybrid_bo_tune.py
 ```
 
-Cả năm đường dẫn phải được in ra, không có dòng `No such file`.
+Cả ba đường dẫn phải được in ra, không có dòng `No such file`.
 
 ## B4. Kiểm tra Python
 
@@ -198,11 +193,11 @@ Chạy lại vòng kiểm tra; cả sáu dòng phải báo `da co`.
 ## B8. Kiểm tra trạm chạy được (chưa cần nối mạch bay)
 
 ```bash
-cd ~/uav_pi4/pymavlink_raspi
+cd ~/pi4-tune/pymavlink_raspi
 python main.py --device udpin:0.0.0.0:14540
 ```
 
-Phải thấy hai dòng: `Da mo udpin:...` và `Giao dien web: ... pi_tune: /home/<user>/uav_pi4/tune/pi_tune.py`. Nếu thay vào đó là `CANH BAO: khong tim thay tune/pi_tune.py`, kiểm tra lại B3.
+Phải thấy hai dòng: `Da mo udpin:...` và `Giao dien web: ... pi_tune: /home/<user>/pi4-tune/tune/pi_tune.py`. Nếu thay vào đó là `CANH BAO: khong tim thay tune/pi_tune.py`, kiểm tra lại B3.
 
 Trên Windows mở http://raspberrypi.local:8080 (hoặc `http://<ip>:8080`). Thấy giao diện với trạng thái *Chờ kết nối PX4* là đạt. Dừng bằng `Ctrl+C`.
 
@@ -268,15 +263,14 @@ Nối mạch bay với máy tính qua USB, mở QGroundControl → *Vehicle Setu
 | `MAV_1_MODE` | `Onboard` | |
 | `SER_TEL2_BAUD` | `921600` | Phải trùng `--baud` trên Pi |
 | `MAV_1_RATE` | `80000` | Byte/s tối đa, quyết định tốc độ tải log. Giá trị gợi ý, chưa đo trên phần cứng |
-| `MAV_FWDEXTSP` | `1` | PX4 nhận setpoint ngoài. **Trạm chặn kích thích nếu khác 1** |
-| `COM_OF_LOSS_T` | `1.0` | Mất setpoint quá thời gian này (s) thì PX4 failsafe |
-| `COM_OBL_RC_ACT` | `0` (Position) | Hành động khi mất Offboard. **Trạm chặn nếu là Terminate/Disarm** |
 | `SDLOG_MODE` | `0` (when armed until disarm) | Mỗi chuyến bay một file log |
-| `SDLOG_PROFILE` | `25` = *Default set* + *System identification* + *High rate* | Để log có `vehicle_torque_setpoint`, `vehicle_attitude_setpoint` tốc độ cao. **Trạm chặn nếu thiếu** |
+| `SDLOG_PROFILE` | `25` = *Default set* + *System identification* + *High rate* | Để log có `vehicle_torque_setpoint` tốc độ cao. **Thiếu thì không tính được** |
 
 3. Khởi động lại mạch lần nữa. Kiểm tra thẻ SD đã cắm trong mạch.
 
-Log 30 hiện có đã đạt `MAV_FWDEXTSP`, `COM_OF_LOSS_T`, `COM_OBL_RC_ACT`, `SDLOG_PROFILE`. Còn **điện áp pin và dao động pitch phải sửa trước** (phần E).
+Log 30 hiện có đã đạt `SDLOG_PROFILE`. Còn **dao động pitch và điện áp pin nên sửa trước** (phần E).
+
+Trong QGC → *Flight Modes*, gán sẵn **Stabilized** hoặc **Altitude** cho một vị trí công tắc trên tay RC.
 
 ## C4. Kiểm tra kết nối trên bàn
 
@@ -284,7 +278,7 @@ Log 30 hiện có đã đạt `MAV_FWDEXTSP`, `COM_OF_LOSS_T`, `COM_OBL_RC_ACT`,
 
 ```bash
 . ~/px4tune/bin/activate
-cd ~/uav_pi4/pymavlink_raspi
+cd ~/pi4-tune/pymavlink_raspi
 python main.py
 ```
 
@@ -307,7 +301,7 @@ systemctl is-enabled uav-tune 2>/dev/null || echo "CHUA CAI"
 Chỉ khi in `CHUA CAI`:
 
 ```bash
-bash ~/uav_pi4/pymavlink_raspi/install_service.sh
+bash ~/pi4-tune/pymavlink_raspi/install_service.sh
 ```
 
 (Tham số tuỳ chọn theo thứ tự: cổng UART, baud, đường dẫn python; mặc định `/dev/serial0 921600 ~/px4tune/bin/python`.)
@@ -330,7 +324,7 @@ nmcli -t -f NAME connection show | grep -x uav-hotspot || echo "CHUA CO"
 Nếu lệnh thứ hai không in ra mã nước: `sudo raspi-config` → *Localisation Options* → *WLAN Country*. Chỉ khi lệnh thứ ba in `CHUA CO`:
 
 ```bash
-bash ~/uav_pi4/pymavlink_raspi/setup_hotspot.sh UAV-PI4 "mật-khẩu-ít-nhất-8-ký-tự" bg
+bash ~/pi4-tune/pymavlink_raspi/setup_hotspot.sh UAV-PI4 "mật-khẩu-ít-nhất-8-ký-tự" bg
 ```
 
 - Tham số thứ ba là băng tần: `bg` = 2,4 GHz, `a` = 5 GHz. **Nếu tay điều khiển RC chạy 2,4 GHz, hãy dùng `a`** để WiFi của Pi đặt sát bộ thu RC không làm giảm tầm điều khiển.
@@ -338,7 +332,7 @@ bash ~/uav_pi4/pymavlink_raspi/setup_hotspot.sh UAV-PI4 "mật-khẩu-ít-nhất
 
 Trên Windows: nối vào WiFi `UAV-PI4`, mở **http://10.42.0.1:8080**. SSH từ giờ dùng `ssh <user>@10.42.0.1`.
 
-- Giao diện không có đăng nhập riêng: mật khẩu WiFi là lớp bảo vệ duy nhất, ai vào được WiFi là bật được kích thích và ghi được gains.
+- Giao diện không có đăng nhập riêng: mật khẩu WiFi là lớp bảo vệ duy nhất, ai vào được WiFi là ghi được gains.
 - Ăng-ten liền của Pi cho tầm khoảng vài chục mét. Người cầm máy mặt đất nên đứng gần phi công.
 
 ## D3. Kiểm tra toàn bộ
@@ -347,45 +341,27 @@ Tắt nguồn hết, cấp nguồn lại UAV, chờ khoảng một phút, nối 
 
 ---
 
-# Phần E — Bắt buộc trước chuyến bay kích thích đầu tiên
+# Phần E — Nên làm trước chuyến bay lấy log đầu tiên
 
-Theo hướng dẫn của tác giả và phân tích log 30 (`log_30_UnknownDate.ulg`, Durandal, airframe 4015). Trạm **tự chặn** kích thích khi gặp hai lỗi E1, E2, nhưng phải sửa tận gốc trên máy bay.
+Theo phân tích log 30 (`log_30_UnknownDate.ulg`, Durandal, airframe 4015). Trạm vẫn tính và đề xuất kể cả khi chưa sửa, nhưng log bay lúc máy đang dao động sẽ cho mô hình sai và đề xuất kém tin cậy.
 
 ## E1. Sửa dao động pitch ~20 Hz
 
-Log 30 cho thấy pitch dao động liên tục ở 19,6 Hz suốt chuyến bay (gyro dải 10–20 Hz: pitch 29 °/s, roll 3,6 °/s; torque pitch đỉnh tới 0,9; motor chạm 0 khoảng 13–19 % thời gian). Thành phần D chiếm gần hết torque ở tần số này (0,34 so với P 0,06): `MC_PITCHRATE_D = 0.01`, gấp 3,3 lần mặc định PX4 (0.003); D hiệu dụng (K × D) của pitch gấp 4,4 lần roll.
+Log 30 cho thấy pitch dao động liên tục ở 19,6 Hz suốt chuyến bay (gyro dải 10–20 Hz: pitch 29 °/s, roll 3,6 °/s; motor chạm 0 khoảng 13–19 % thời gian). Thành phần D chiếm gần hết torque ở tần số này: `MC_PITCHRATE_D = 0.01`, gấp 3,3 lần mặc định PX4 (0.003).
 
-1. Trong QGC đặt `MC_PITCHRATE_D` về khoảng `0.003` (mặc định PX4). Không đổi `IMU_DGYRO_CUTOFF` lên cao hơn.
-2. Bay treo ở Position khoảng 30 s, không đánh cần mạnh.
+1. Trong QGC đặt `MC_PITCHRATE_P = 0.15`, `MC_PITCHRATE_I = 0.2`, `MC_PITCHRATE_D = 0.003`.
+2. Bay treo khoảng 30 s, không đánh cần mạnh.
 3. Tải log, gửi phân tích lại: mục tiêu là hết đỉnh 20 Hz, gyro pitch dải 10–20 Hz ngang roll (khoảng 4 °/s).
-
-Trạm từ chối cho vào Offboard khi RMS tốc độ góc roll/pitch trong 1 s vượt 17 °/s lúc đang treo (*máy đang dao động*).
 
 ## E2. Kiểm tra đo điện áp pin
 
-Log 30 đọc điện áp pin 6S nhảy từ 6,1 V tới 30,1 V giữa các mẫu (đúng phải trong khoảng 19,8–25,2 V), nên PX4 báo xen kẽ *over voltage* và *Emergency battery level* suốt chuyến. Đây là lỗi phần cứng/dây đo hoặc module nguồn:
+Log 30 đọc điện áp pin 6S nhảy từ 6,1 V tới 30,1 V giữa các mẫu (đúng phải trong khoảng 19,8–25,2 V), nên PX4 báo xen kẽ *over voltage* và *Emergency battery level* suốt chuyến. Failsafe pin có thể kích hoạt bất ngờ khi đang bay:
 
 1. Đo điện áp pin bằng đồng hồ, so với số trong QGC → *Vehicle Setup* → *Power*.
 2. Kiểm tra dây và giắc của module nguồn, `BAT1_V_CHANNEL`, rồi hiệu chỉnh `BAT1_V_DIV` trong QGC nếu lệch đều.
 3. Cấp nguồn, quan sát điện áp trên giao diện trạm vài phút: phải ổn định.
 
-Trạm từ chối kích thích khi điện áp nằm ngoài số cell × [3,0; 4,35] V (`BAT1_N_CELLS`) hoặc nhảy quá 1,5 V trong 10 s.
-
-## E3. Thử vào/ra Offboard trên mặt đất (ĐÃ THÁO CÁNH)
-
-1. **Tháo hết cánh quạt.** Cấp nguồn, mở giao diện, chờ *PX4: đã kết nối*.
-2. Trong mục *Kích thích Offboard*: chọn trục Roll, mức *Thử an toàn*, tích **Thử trên mặt đất (đã tháo cánh)**, sửa *Thời gian* còn 20 s, bấm **Bật**.
-3. Arm dưới đất (Position hoặc Stabilized). Ô trạng thái phải chuyển **SẴN SÀNG**.
-4. Gạt sang Offboard. Ô trạng thái báo *ĐANG CHIRP*; motor có thể đổi tiếng. Sau 20 s Pi xin trở về chế độ cũ: kiểm tra trên tay điều khiển/QGC rằng chế độ đã đổi lại.
-5. Bật lại và thử lần lượt:
-   - giữa lúc chirp, **tự gạt công tắc về** Position: nhật ký phải báo `phi_cong_lay_lai`;
-   - giữa lúc chirp, bấm **Cắt chirp & trả quyền** trên web: Pi phải xin trở về;
-   - giữa lúc chirp, dừng trạm bằng SSH `sudo systemctl stop uav-tune`: sau khoảng `COM_OF_LOSS_T` PX4 phải tự rời Offboard sang Position. Sau đó `sudo systemctl start uav-tune`.
-6. Disarm.
-
-Chế độ thử trên mặt đất phát ga = 0 và chỉ chạy khi máy báo đang ở dưới đất; lần thử này không tự tải log.
-
-## E4. Kiểm tra tầm RC
+## E3. Kiểm tra tầm RC
 
 Range check dưới đất với Pi đang bật và phát WiFi.
 
@@ -394,35 +370,30 @@ Range check dưới đất với Pi đang bật và phát WiFi.
 # Phần F — Quy trình một buổi bay tuning
 
 1. Cấp nguồn UAV. Nối máy mặt đất vào WiFi của Pi, mở giao diện, chờ **PX4: đã kết nối**. Bảng *Tham số PX4* không có dòng đỏ.
-2. Phi công arm, cất cánh ở **Position**, lên độ cao an toàn, xa vật cản, treo ổn định.
-3. Người cầm máy mặt đất: trong mục *Kích thích Offboard* chọn trục (mặc định Roll rồi Pitch) và mức, bấm **Bật – chờ Offboard**.
-4. Khi ô trạng thái xanh **SẴN SÀNG – phi công gạt sang Offboard (trục ROLL)**: phi công gạt sang Offboard. Pi chirp khoảng 40–45 s. Phi công không đánh cần, sẵn sàng gạt về nếu thấy bất thường.
-5. Xong, Pi tự xin trở về Position. Ô trạng thái chuyển sang chờ trục PITCH; khi lại **SẴN SÀNG**, phi công gạt Offboard lần nữa.
-6. Hạ cánh, **disarm**. Sau 5 s Pi tự tải log (có thanh tiến độ) và chạy `pi_tune.py --offboard` cho các trục đã chirp **trọn vẹn**. Trục bị cắt giữa chừng không được tính tự động.
-7. Bảng **Kết quả tuning**:
-   - `ĐỀ XUẤT`: mọi cổng bắt buộc đạt và tối ưu cải thiện > 5 % chi phí xấu nhất với Ms mạnh ≤ 2.
-   - `KHÔNG ĐỀ XUẤT`: có cổng bắt buộc (chữ đỏ) không đạt, hoặc không tìm được gains tốt hơn rõ rệt.
-8. Với trục có đề xuất: bấm **Ghi vào PX4** → xác nhận. Ghi **một trục**, bay thử ở độ cao an toàn, ổn rồi mới ghi trục tiếp theo. Rung hoặc mất ổn định: hạ cánh, disarm, bấm **Hoàn nguyên**.
+2. Phi công arm, cất cánh, lên độ cao an toàn, xa vật cản, chuyển sang **Stabilized** hoặc **Altitude**, treo ổn định vài giây.
+3. **Roll:** đánh cần roll qua lại quanh tâm, biên độ nhỏ (máy nghiêng khoảng 5–10°), bắt đầu chậm rồi nhanh dần, liên tục 30–60 s. Không đánh cần trục khác. Thấy máy rung hoặc lắc bất thường thì dừng, treo lại cho ổn định.
+4. Treo ổn định vài giây, rồi làm tương tự với cần **pitch**.
+5. Hạ cánh, **disarm**. Nếu chuyến bay dài từ 30 s (`--min-flight`), sau 5 s Pi tự tải log (có thanh tiến độ) và chạy `pi_tune.py` cho các trục đã chọn ở mục *Trạng thái*. Chuyến ngắn hơn thì bấm **Tải log mới nhất & tính**.
+6. Bảng **Kết quả tuning**: mỗi trục tính được đều có **ĐỀ XUẤT**.
+   - `ĐỀ XUẤT`: mọi cổng đạt, tối ưu cải thiện > 5 % chi phí xấu nhất với Ms mạnh ≤ 2.
+   - `ĐỀ XUẤT (có cảnh báo)`: có cổng chất lượng không đạt, hoặc tối ưu cải thiện ít / Ms vượt 2. Danh sách cảnh báo hiện ngay dưới kết luận; ô đỏ *Gains chạm mép vùng tìm kiếm* hoặc *Mô hình kém tin cậy* là dấu hiệu đề xuất dễ sai nhất.
+   - `LỖI – không tính được`: log thiếu dữ liệu, xem dòng lỗi.
+7. Với trục muốn dùng: bấm **Ghi vào PX4** → xác nhận (đề xuất có cảnh báo hỏi thêm một lần). Ghi **một trục**, bay thử ở độ cao an toàn, ổn rồi mới ghi trục tiếp theo. Rung hoặc mất ổn định: hạ cánh, disarm, bấm **Hoàn nguyên**.
 
-## Tăng dần mức kích thích
+Xem kỹ tỉ lệ mới/cũ của từng hệ số trước khi ghi. Ví dụ trên log 30, đề xuất pitch **tăng D lên 2,5 lần** trong khi D đang là nguyên nhân dao động: đây là lúc nên bỏ qua đề xuất.
 
-| Mức | Chirp | Dùng khi |
-|---|---|---|
-| Thử an toàn | 2°, 0,3 → 4 Hz, quét log, 40 s, 2 lượt | Các chuyến đầu: kiểm tra máy giữ được, không bị cắt |
-| Nhận dạng | 2°, 0,3 → 6 Hz, quét log, 45 s, 2 lượt | Để có đề xuất: kích thích phải tới ≥ 5 Hz mới qua cổng nhận dạng |
-| Tần số cao | 2°, 1 → 15 Hz, quét tuyến tính, 60 s, 2 lượt | Chỉ sau khi 4 và 6 Hz đã ổn. Trần cứng 20 Hz, 8° |
+## Các cảnh báo thường gặp
 
-Pi phát góc đặt ở 10 × f1 (50–200 Hz). Dòng `nhip_phat` trong nhật ký cho biết tần số phát thực tế trên Pi.
-
-## Pi tự cắt chirp khi
-
-Dao động trục kích thích (RMS 0,5 s) > 46 °/s · nghiêng > 20° · tốc độ góc > 2 rad/s · lệch độ cao > 2 m · trôi ngang > 10 m · mất vị trí > 1 s · bấm **Cắt chirp & trả quyền**. Khi cắt, Pi giữ thăng bằng và xin trở về chế độ trước; sau 10 s chưa về được thì ngừng phát để PX4 tự failsafe. Mất ATTITUDE > 0,3 s, mất heartbeat hoặc disarm: ngừng phát ngay.
-
-## Các cổng chất lượng với log Offboard
-
-Đều **bắt buộc**: đủ đoạn phổ mỗi nửa log, dải kích thích tới ≥ 5 Hz, coherence công cụ ≥ 0,3, hệ số b tái lập giữa hai nửa log (≤ 25 %) và khớp toàn log, sai số khớp, b không chạm cận, đủ bin tần số, dấu và độ lớn hệ số b hợp lý, baseline đang bay phải ổn định theo mô hình (Ms ≤ 3), và log Offboard ≥ 30 s. Các cổng còn lại chỉ là cảnh báo.
-
-Với log bay tay (`pi_tune.py` không có `--offboard`, chỉ chạy bằng tay) chỉ `du_dai>=30s` là bắt buộc. Trên log 30, chế độ này đề xuất **tăng** D pitch lên gấp 3 trong khi D đang là nguyên nhân dao động: không dùng đề xuất từ log bay tay để ghi lên máy.
+| Cảnh báo | Ý nghĩa |
+|---|---|
+| `du_dai>=30s` | Log ngắn, ít dữ liệu |
+| `kich_thich` | Đánh cần quá ít, torque gần như không đổi |
+| `cong_cu_manh>=0.05` | Cần điều khiển gần như không giải thích được chuyển động: kích thích yếu hoặc nhiễu lớn |
+| `rollout_skill>=0.3` | Mô hình dự đoán kém trên đoạn dữ liệu kiểm tra |
+| `dau_he_so_b>0`, `b_khong_trieu_tieu` | Hệ số khuếch đại của mô hình vô lý |
+| `khop_baseline_da_bay` | Mô hình nói gains đang bay không ổn định trong khi máy đã bay được: mô hình sai (hoặc máy đang dao động thật, như log 30) |
+| `Tối ưu: cải thiện ... (< 5%)` | Gains mới không tốt hơn rõ rệt theo mô hình |
+| `Tối ưu: Ms manh ... > 2` | Biên độ bền thấp theo mô hình |
 
 ## Hệ số MC_*RATE_K
 
@@ -430,13 +401,12 @@ PX4 nhân `MC_*RATE_K` vào P, I, D (máy hiện có K ≈ 0,76–0,79). `pi_tun
 
 ## Các lớp an toàn khi ghi gains
 
-- Từ chối khi đang arm, mất heartbeat, hoặc kích thích đang bật.
-- Chỉ ghi trục có kết luận `de_xuat`.
+- Từ chối khi đang arm hoặc mất heartbeat.
 - Gains trên PX4 phải còn khớp (±2 %) với gains lúc bay log.
 - Gains mới phải nằm trong khoảng ¼ đến 4 lần gains hiện tại.
 - Gains cũ được lưu ra `data/backups/` trước khi ghi; ghi dở dang thì tự trả lại giá trị cũ.
 
-Dữ liệu nằm ở `~/uav_pi4/pymavlink_raspi/data/`: `logs/` (ULog), `out/` (kết quả tính), `backups/` (gains cũ), `chirp/` (nhật ký từng lần kích thích).
+Dữ liệu nằm ở `~/pi4-tune/pymavlink_raspi/data/`: `logs/` (ULog), `out/` (kết quả tính), `backups/` (gains cũ).
 
 ---
 
@@ -447,13 +417,13 @@ Dữ liệu nằm ở `~/uav_pi4/pymavlink_raspi/data/`: `logs/` (ULog), `out/` 
 Trên Windows: `git push` (phần A). Trên Pi (cần internet: cắm dây LAN, hoặc tạm xoá hotspot bằng `sudo nmcli connection delete uav-hotspot`, xong thì tạo lại theo D2):
 
 ```bash
-cd ~/uav_pi4
+cd ~/pi4-tune
 git pull
-ls tune/pi_tune.py pymavlink_raspi/excite.py      # kiểm tra đã có cấu trúc mới
+ls tune/pi_tune.py tune/px4_hybrid_bo_tune.py      # kiểm tra đã có cấu trúc mới
 sudo systemctl restart uav-tune
 ```
 
-Thư mục `data/` không nằm trong git nên log, kết quả và sao lưu gains trên Pi không bị ảnh hưởng. Bản cũ dùng `dist/pi4_bundle/`; sau `git pull` thư mục đó bị xoá và trạm dùng `tune/`.
+Thư mục `data/` không nằm trong git nên log, kết quả và sao lưu gains trên Pi không bị ảnh hưởng.
 
 ## Xử lý sự cố
 
@@ -464,20 +434,16 @@ Thư mục `data/` không nằm trong git nên log, kết quả và sao lưu gai
 | `could not open port` khi chạy tay | Dịch vụ `uav-tune` đang giữ cổng: `sudo systemctl stop uav-tune` |
 | `PX4 khong tra loi yeu cau danh sach log` | Thẻ SD chưa cắm hoặc lỗi; `MAV_1_MODE` chưa là Onboard |
 | `CANH BAO: khong tim thay tune/pi_tune.py` | Mã chưa cập nhật đủ (B3, G), hoặc chỉ đường dẫn bằng `--tune-script` |
-| Mãi không *SẴN SÀNG* | Đọc lý do trong ô trạng thái: chưa ở trên không, không phải Position/Altitude, ga chưa ổn định, máy đang dao động (E1), điện áp pin (E2), cấu hình PX4 (C3), không có `LOCAL_POSITION_NED` (chờ GPS) |
-| Gạt Offboard nhưng PX4 từ chối | Ô trạng thái chưa SẴN SÀNG nên Pi chưa phát setpoint; hoặc `MAV_FWDEXTSP` ≠ 1 |
-| Chirp bị cắt `dao_dong` / `nghieng` / `toc_do_goc` | Giảm biên độ hoặc f1; xem lại gains (E1) |
-| Chirp bị cắt `lech_do_cao` / `troi_ngang` | Gió mạnh; chọn lúc lặng gió, bãi rộng |
-| Log không có `vehicle_torque_setpoint` | `SDLOG_PROFILE` chưa đúng (C3) |
-| Cổng `dai_kich_thich_toi>=5Hz` không đạt | Bay mức *Nhận dạng* (f1 = 6 Hz) thay cho *Thử an toàn* |
-| Cổng coherence / `b_tai_lap_2_nua` không đạt | Kích thích yếu hoặc nhiễu: thử lại lúc lặng gió, tăng biên độ lên 3° khi máy đã ổn |
-| `nhip_phat` thấp hơn tần số đặt nhiều | Pi quá tải; giảm f1 |
+| Trục báo `LỖI`, log không có `vehicle_torque_setpoint` | `SDLOG_PROFILE` chưa đúng (C3), bay lại |
+| Bay xong không tự tải log | Chuyến bay ngắn hơn 30 s, hoặc ô *Tự động* đang tắt: bấm *Tải log mới nhất & tính* |
+| Đề xuất nhiều cảnh báo `cong_cu_manh`, `rollout_skill` | Đánh cần rõ hơn, đều hơn, lâu hơn (30–60 s mỗi trục), lúc lặng gió |
+| `LOI (ghi_gains): Gains tren PX4 ... khac gains luc bay log` | Gains trên PX4 đã đổi sau khi bay log: bay log mới với gains hiện tại |
 | Không thấy WiFi `UAV-PI4` | Chưa đặt mã quốc gia WiFi; thử băng `bg` thay cho `a` |
-| Tải log quá chậm | Rút thẻ SD, chép file `.ulg` vào `~/uav_pi4/pymavlink_raspi/data/logs/` rồi bấm *Tính lại* |
+| Tải log quá chậm | Rút thẻ SD, chép file `.ulg` vào `~/pi4-tune/pymavlink_raspi/data/logs/` rồi bấm *Tính lại* |
 
 ## Đã kiểm và chưa kiểm
 
-- **Đã chạy trên Windows** với một PX4 giả lập qua UDP (chỉ giả giao thức, không mô phỏng vật lý): chirp roll rồi pitch với hai lần gạt Offboard, xin trở về Position, tự tải log và tính sau khi disarm; chặn khi dao động 20 Hz, khi điện áp pin nhảy, khi `SDLOG_PROFILE` sai; phi công lấy lại quyền giữa chừng; cắt bằng nút trên web; thử trên mặt đất; phát đạt 150 Hz ở f1 = 15 Hz.
-- `pi_tune.py` đã chạy trên log 30 (bay tay) và trên một log SITL có Offboard (không phải chirp, bị chặn đúng ở các cổng bắt buộc).
-- Tác giả đã thử phần chirp trên PX4 SITL (SIH): chạy trọn roll và pitch, tự cắt khi nghiêng quá ngưỡng, phi công lấy lại quyền giữa chừng.
-- **Chưa chạy** trên Pi thật, mạch PX4 thật, UART thật, hay một log chirp thật. Chưa thử: mất dữ liệu thật, cắt do lệch độ cao hoặc trôi ngang trên máy thật. Tốc độ tải log, tần số phát thực tế và thời gian tính trên Pi chưa đo. Nếu một bước cho kết quả khác mô tả, dừng ở bước đó thay vì làm tiếp.
+- `pi_tune.py` đã chạy trên log 30 (bay tay): cả roll và pitch đều có đề xuất kèm cảnh báo.
+- Trạm đã chạy trên Windows với một kết nối PX4 giả (không mô phỏng vật lý): tính log cục bộ, ghi gains có cảnh báo, sao lưu, không tự tải log khi chuyến bay ngắn; trang web hiển thị đúng.
+- Trạm (bản có Offboard trước đó) đã chạy trên Pi thật với PX4 thật qua UART: heartbeat, đọc tham số, đọc danh sách log.
+- **Chưa chạy** bản này trên Pi thật, chưa thử với một log có phi công đánh cần kích thích đúng cách, chưa bay thử gains đề xuất nào. Nếu một bước cho kết quả khác mô tả, dừng ở bước đó thay vì làm tiếp.
